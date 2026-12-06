@@ -1,0 +1,66 @@
+# ELF for the Rocket88
+
+Version 0 (draft). This defines the object format that gas, ld, the LLVM MC layer and the tools that read objects (objdump, readelf, `r88-bank`, r88run) share. [DESIGN.md](DESIGN.md) sections 4 and 7 give the reasons; this file gives the numbers. Until v0 is frozen at milestone M2, the numbers can still change, and objects made before a change must be rebuilt.
+
+## Header
+| Field | Value |
+|---|---|
+| `EI_CLASS` | `ELFCLASS32` |
+| `EI_DATA` | `ELFDATA2LSB` |
+| `EI_OSABI` | `ELFOSABI_NONE` |
+| `e_machine` | **`EM_R88` = `0x5288`** (`'R'`, 88). Not registered: it sits in the range unofficial ports use, like `EM_MOXIE_OLD` (`0xFEED`). If a number is registered later, the old one stays accepted as an alternative. |
+| `e_flags` | Bits 0–7: the ISA extensions the object needs, 0 for the base ISA (DESIGN.md 6.6). ld ORs them together. Bits 8–31: reserved, 0. |
+| `e_entry` | `_start` |
+
+binutils names the target **`elf32-r88`**, with the architecture `r88` and the configuration triple `r88-elf` (`r88-unknown-elf`). LLVM's triple is `r88-unknown-none-elf`.
+
+## Addresses
+A section's **VMA is the address the CPU sees**, and its **LMA is its physical address in the load image**: the SDRAM address on MiSTeRocket, which is also its offset in the `.R88` file. They are the same for everything in the main code bank. Banked code has VMA = the code window and LMA = its page × the page size (DESIGN.md 7.2). Far data has VMA = LMA = its linear address (DESIGN.md 7.3), which can be above `$FFFF`.
+
+Symbol values are VMAs. ELF32 addresses are 32 bits, so a far object's address fits.
+
+## Relocations
+Relocation sections are **`SHT_RELA`**. In the table, S is the symbol's value (its VMA), A the addend and P the address of the field being relocated. **LMA(x)** is x's load address: its output section's LMA plus x's offset in that section. **S′** is S, unless S is a banked function called from outside its bank, in which case it is the address of that function's bank stub (DESIGN.md 7.2).
+
+| # | Name | Field | Calculation | Overflow check | Made by |
+|---|---|---|---|---|---|
+| 0 | `R_R88_NONE` | – | – | – | |
+| 1 | `R_R88_8` | byte | S + A | fits in 8 bits, signed or unsigned | `.byte sym` |
+| 2 | `R_R88_16` | word | S′ + A | fits in 16 bits, signed or unsigned | absolute operands (`lda sym`), `.2byte sym`, `.word sym` |
+| 3 | `R_R88_CALL16` | word | S′ + A | as `R_R88_16` | `jsr`, `jmp` and their conditional forms |
+| 4 | `R_R88_LO8` | byte | (S′ + A) & `$FF` | none | `#lo(sym)`, `.byte lo(sym)` |
+| 5 | `R_R88_HI8` | byte | ((S′ + A) >> 8) & `$FF` | none | `#hi(sym)`, `.byte hi(sym)` |
+| 6 | `R_R88_PCREL8` | byte | S + A − P | −128…127 | relative branches and calls (`jmpr`, `jpnz`, `jsrr`, …) |
+| 7 | `R_R88_32` | 32-bit | S + A | none | `.4byte sym`, DWARF, far pointers |
+| 8 | `R_R88_PAGE16` | word | PAGE(S + A) | fits in 16 bits | `.2byte page(sym)` |
+| 9 | `R_R88_PAGE_LO8` | byte | PAGE(S + A) & `$FF` | none | `#lo(page(sym))` |
+| 10 | `R_R88_PAGE_HI8` | byte | PAGE(S + A) >> 8 | none | `#hi(page(sym))` |
+
+Words and 32-bit fields are little-endian. Fields need no alignment.
+
+**PC-relative operands.** Every relative instruction is 2 bytes with its offset last, and the offset is relative to the next instruction, which is at P + 1. The assembler therefore writes **A = target offset − 1**: a `jmpr label` relocation has the label's symbol and A = −1. A branch to a label in another bank is an error in ld (DESIGN.md 7.2).
+
+**`R_R88_CALL16` and `R_R88_16`** compute the same value. They are separate so that ld knows which references are calls: a call from inside the callee's bank needs no stub, but a pointer to a banked function always gets the stub's address.
+
+**PAGE.** `PAGE(x)` is (LMA(x) − `__bank_page_base`) >> `__bank_page_shift`. The two are absolute symbols that the board's linker script defines (MiSTeRocket 0 and 13; the Rocket88 Computer `$8000` and 14). ld's default script (used when no `-T` script is given) defines MiSTeRocket's values. ld looks the two up by name, so they must be plain assignments, not `PROVIDE`.
+
+Numbers 11–127 are reserved for later relocations (relaxation markers, label differences for relaxation, TLS will never be needed). 128–255 are free for experiments in a fork and never appear in a released object.
+
+## Sections
+The usual `.text`, `.rodata`, `.data`, `.bss`, `.init_array`, `.fini_array` and DWARF sections, with these additions:
+
+| Section | Use |
+|---|---|
+| `.text.<fn>` | One per function (`-ffunction-sections` is the compilers' default), so the bank packer can place each one |
+| `.bank_stubs` | The stubs ld makes for calls into banks. Main code bank. |
+| `.bank<P>` | Output section for code bank *P* (VMA = the code window, LMA = *P* × page size) |
+| `.far.rodata`, `.far.data` | Far data (DESIGN.md 7.3) |
+| `.vectors` | ROM platforms: the vectors at `$FFFA` |
+| `.r88.callgraph` | Notes for the bank packer and the static frame overlay (format to be defined with them) |
+
+## Symbols
+| Symbol | Meaning |
+|---|---|
+| `__r0` … `__r15` | The pseudo-registers (DESIGN.md 6.2), absolute, from the board's linker script |
+| `__bank_page_base`, `__bank_page_shift` | The PAGE parameters above |
+| `_start` | The entry point |

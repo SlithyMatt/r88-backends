@@ -61,4 +61,6 @@ There is no r88 GNU assembler yet, so [tools/test_conversion.py](tools/test_conv
 3. [tools/gas2r88.py](tools/gas2r88.py) reads the generated files the way GNU as would and writes them back as an r88asm SDK. The modeled rules are its operator precedence, `~` inverting every bit, comparisons giving −1, macro arguments split at spaces as well as commas, `.fill`'s repeat/size/value and `.ascii`'s escapes. **Every program that uses the SDK** (six demos, Klondike, the SDK's test program and its template) must assemble to exactly the same bytes with it as with the original SDK.
 4. The wrappers, turned back the same way, run on mremu ([tests/wrappers_test.asm](tests/wrappers_test.asm)), and the results they leave in Save RAM are checked.
 
-The test needs Python 3 and the misterocket repository beside this one, with its r88asm and mremu, which it builds if needed. When `r88-elf-as` exists (milestone M2), the test also assembles the library and compares the code it produces.
+The test needs Python 3 and the misterocket repository beside this one, with its r88asm and mremu, which it builds if needed.
+
+With the real GNU assembler, [tests/link/test_link.py](../tests/link/test_link.py) assembles every file here with `r88-elf-as`, builds `libmisterocket.a`, and links a program against it that runs on mremu.

@@ -20,6 +20,8 @@ This repository is the home for C/C++ toolchain support for the [ROCKET88](https
 | 2026-12-06 | **Code can be placed anywhere**: in any bank, in slot 6, and in banks on the Rocket88 Computer from v1. The packer aims the **main code bank** at the boot code and the most commonly called routines (sections 7.1, 7.2, 7.4). |
 | 2026-12-06 | mremu implements the semihosting registers too, with `--semihost` (section 12.1). |
 | 2026-12-06 | The forks track the **newest stable release series**: binutils 2.47, GCC 16 and LLVM 23 today (section 13). Upstreaming is a stretch goal. For now, users clone the forks. |
+| 2026-12-06 | **ELF v0 numbers** are in [ELF.md](ELF.md): `EM_R88` = `0x5288` (unregistered, in the range unofficial ports use) and relocations 0–10. `R_R88_PCREL8` is S + A − P, with the −1 for "relative to the next instruction" in the addend, as ELF targets usually do it. |
+| 2026-12-06 | gas also reads r88asm's **`sym & $FF` and `sym >> 8`** as `lo(sym)` and `hi(sym)` when `sym` is relocatable, and `'A'` character constants, so hand-written r88asm code needs fewer changes (section 5). |
 | 2026-12-06 | Bank windows follow the MiSTeRocket docs (section 7.1). **Banking is automatic from the start**: small programs just use the default banks (the reset mapping), and larger ones are packed into banks at link time (section 7.2). |
 
 ## Contents
@@ -127,9 +129,9 @@ Both GCC and Clang need an assembler, a linker and binary utilities that underst
 
 ## 4. Object format: ELF for Rocket88
 
-*Proposed*, to be written out in full as `docs/ELF.md`.
+Written out in full, with the numbers, in [ELF.md](ELF.md) (draft v0, frozen at the end of M2).
 
-- ELFCLASS32, ELFDATA2LSB, `e_machine = EM_R88` (provisional value; check it against the gABI registry before freezing).
+- ELFCLASS32, ELFDATA2LSB, `e_machine = EM_R88` = `0x5288` (unregistered; ELF.md).
 - **Addresses**: a section's VMA is the address the CPU sees. Its LMA is the **physical address in the load image** (the SDRAM address on MiSTeRocket). They differ for banked code (section 7). ELF32 addresses are 32 bits wide, so far data can have VMA = LMA above `$FFFF`.
 - `e_flags`: bits 0–7 hold the **ISA extension set** the object needs (all zero for the base ISA; section 6.6). The linker ORs them together, and a loader or emulator can refuse an image that needs extensions the CPU doesn't have.
 - Sections: `.text`, `.rodata`, `.data`, `.bss`, `.text.bank<P>`/`.rodata.bank<P>` (banked, section 7), `.far.rodata`/`.far.data` (far data, section 7), `.vectors` (ROM platforms only), `.init_array`/`.fini_array`, `.r88.callgraph` (section 8.3).
@@ -144,14 +146,14 @@ Both GCC and Clang need an assembler, a linker and binary utilities that underst
 | `R_R88_CALL16` | 16 | S + A, or the bank stub's address if S is in a bank other than P's | `JSR NN`, `JMP NN` and their conditional forms |
 | `R_R88_LO8` | 8 | (S′ + A) & 0xFF, S′ as for `R_R88_16` | `lda #lo(sym)` |
 | `R_R88_HI8` | 8 | ((S′ + A) >> 8) & 0xFF | `ldb #hi(sym)` |
-| `R_R88_PCREL8` | 8 | S + A − (P + 1), must fit −128…127; an error if S and P are in different banks | `JMPR`, `JPNZ`, `JSRR`, … |
+| `R_R88_PCREL8` | 8 | S + A − P, must fit −128…127, with A = offset − 1 (relative to the next instruction); an error if S and P are in different banks | `JMPR`, `JPNZ`, `JSRR`, … |
 | `R_R88_32` | 32 | S + A | DWARF, far pointers (section 7.3) |
 | `R_R88_PAGE16` | 16 | PAGE(S + A) | `.word page(sym)`: the bank page that holds a symbol |
 | `R_R88_PAGE_LO8` | 8 | PAGE(S + A) & 0xFF | `lda #lo(page(sym))` |
 | `R_R88_PAGE_HI8` | 8 | PAGE(S + A) >> 8 | `lda #hi(page(sym))` |
 | `R_R88_RELAX` | – | marker | optional linker relaxation (JMP→JMPR, an absolute JMPZ → an inverted JPNZ skip) |
 
-PC-relative offsets are relative to the *next* instruction. Every relative instruction is 2 bytes with the offset last, so the offset byte is at P and the next instruction at P + 1.
+PC-relative offsets are relative to the *next* instruction. Every relative instruction is 2 bytes with the offset last, so the offset byte is at P and the next instruction at P + 1; the assembler puts that −1 in the addend.
 
 `PAGE(x)` is (LMA(x) − `__bank_page_base`) >> `__bank_page_shift`. `LMA(x)` is the load address of x: the output section's LMA plus x's offset in it. The base and shift are absolute symbols that the platform's linker script defines, so the same objects work on every platform:
 
@@ -167,7 +169,8 @@ PC-relative offsets are relative to the *next* instruction. Every relative instr
 - **Instructions and operands match r88asm exactly**: `lda #5`, `lda b`, `lda (bc)`, `sta (dd)`, `inc bc`, `jmpr label`, `jsr (bc)`, with zero-mode selection for `#0`.
 - **Directives are GNU style**: `.section`, `.globl`, `.type`, `.size`, `.byte`, `.word`, `.2byte`, `.4byte`, `.zero`, `.balign`, `.cfi_*`, `.file`/`.loc`. r88asm's `.org` (absolute placement) is replaced by sections plus the linker script.
 - **Byte and page selection**: `lo(expr)`, `hi(expr)` and `page(sym)`, which map to the relocations in section 4. r88asm's `sym.low`/`sym.high` don't fit gas, because `.` is a legal symbol character.
-- **Numbers**: accept `$FF` and `%1010` as well as `0xFF`, so existing code assembles.
+- **Numbers**: accept `$FF`, `%1010` and `'A'` as well as `0xFF`, so existing code assembles.
+- **r88asm's byte selection**: `sym & $FF` and `sym >> 8` mean `lo(sym)` and `hi(sym)` when `sym` is relocatable (an address isn't known until link time, so GNU as couldn't otherwise work them out).
 - The **LLVM AsmParser and gas parse the same syntax**, and the same golden test files run through both (section 12).
 
 ---
@@ -399,7 +402,7 @@ Because the ABI matches the SDK, C calls SDK routines directly. The SDK is writt
   - Every program that uses the SDK (six demos, Klondike, the SDK test and the template) must build **byte-identical** with the original and with the round-tripped SDK.
   - 5,000 random expressions must keep their values.
   - The wrappers run on mremu.
-  - Once the assembler exists (M2), the test also assembles libmisterocket for real and compares the code it produces.
+  - With binutils (M2), `tests/link` assembles all of libmisterocket with gas, builds `libmisterocket.a`, and runs a program linked against it on mremu.
 
 ---
 
@@ -457,7 +460,9 @@ r88-backends/
 │                    C headers and wrappers, and the conversion's tests
 ├── libc/            picolibc port files / build glue
 ├── tests/           encoding goldens, ABI matrix, banking tests, DejaGnu board files
-└── scripts/         build-toolchain.sh (binutils → gcc stage1 → picolibc → gcc final; llvm + runtimes)
+└── scripts/         build-binutils.sh, setup-autotools.sh (for changing the forks' configure
+                     scripts); later build-toolchain.sh (binutils → gcc stage1 → picolibc →
+                     gcc final; llvm + runtimes)
 ```
 
 - **Forks**: `SlithyMatt/binutils-gdb`, `SlithyMatt/gcc` and `SlithyMatt/llvm-project` on GitHub. Users clone these (or this repo with its submodules) and build with `scripts/build-toolchain.sh`. Prebuilt releases can come later.
@@ -482,7 +487,7 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 |---|---|---|---|
 | **M0** | Specs and scaffolding | `ABI.md` (from section 6 and the SDK), `ELF.md`, `ASM.md`, `BANKING.md`, `isa/opcodes.tsv`, repo layout, submodules, CI skeleton | Specs reviewed. EM_R88 value, relocation numbers and the semihosting address picked. |
 | **M1** | Simulator | r88run on `cpu.c` with the MMU and semihosting | Hand-assembled (r88asm) test programs, including banked ones, run with the right exit codes and cycle counts. |
-| **M2** | binutils | gas, ld with `PAGE`/`CALL16` relocations, bank stubs and the bank-crossing check, `r88-bank`, the MiSTeRocket, r88computer and ROM scripts, objdump, objcopy to `.R88`, `libmisterocket.a` built from `sdk-glue` | Encoding golden matches r88asm byte for byte. A hand-written multi-file **banked** program links to a `.R88` that runs on r88run and mremu. **ABI and ELF frozen (v0).** |
+| **M2** | binutils (in progress) | gas, ld with `PAGE`/`CALL16` relocations, bank stubs and the bank-crossing check, `r88-bank`, the MiSTeRocket, r88computer and ROM scripts, objdump, objcopy to `.R88`, `libmisterocket.a` built from `sdk-glue` | Encoding golden matches r88asm byte for byte. A hand-written multi-file **banked** program links to a `.R88` that runs on r88run and mremu. **ABI and ELF frozen (v0).** |
 | **M3a** | LLVM MC | Generated encodings, AsmParser, Disassembler, ELF writer | `llvm-mc` output is byte-identical to gas on the golden file, and objects interlink with gas objects. |
 | **M3b** | LLVM CodeGen | GlobalISel pipeline, dynamic frames, calls, branches, pseudo-registers, `bank`, `__far`; Clang target and driver | `return 0` → torture-test subset passing at -O0 and -O2. A banked C program runs. |
 | **M4** | GCC | `config/r88`, LRA, named address space, `bank`, libgcc, the `r88-elf-gcc` driver | The same subset and banked program pass. Torture-test pass rate tracked in CI. |
@@ -491,6 +496,8 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 | **M7** | Optimization | Static frame overlay, branch and JMP relaxation, peepholes, far-access loop optimization, float routine tuning, benchmarks (CoreMark-style, Dhrystone, a C game) | Measurable size and cycle wins tracked per commit. |
 | **M8** | Debugging (optional) | DWARF line tables (bank-aware: banked code shares VMAs, so debug info uses LMA), then a GDB stub in r88run | Source-level stepping, including in banked code. |
 | **M9** | Optional extras | LLD port, banking data as well as code, Rust via the LLVM target, the first ISA extension once one is defined | As desired. |
+
+**M2 progress.** Done: the `r88` branch of binutils 2.47 with bfd (`elf32-r88`, all ELF.md relocations including PAGE), opcodes (table generated from `isa/opcodes.tsv`, disassembler), gas, ld (a default emulation), readelf and objcopy; `bsp/misterocket/misterocket.ld` (flat); `tests/encoding` (every instruction in every form: gas and r88asm give the same bytes, and objdump's output assembles back to them); and `tests/link` (all of libmisterocket assembles with gas, and a program linked against `libmisterocket.a` runs on mremu with `--semihost`). Still to do: bank stubs and the bank-crossing check in ld, `r88-bank`, and the banked, r88computer and ROM scripts. The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), a fork of the gnutools/binutils-gdb mirror.
 
 **Why binutils before either compiler**: GCC cannot emit objects without gas and ld, and the LLVM MC layer is easiest to verify byte for byte against an independent assembler. Banking also lives mostly in the linker, so it can be tested with hand-written assembly before either compiler exists. **Why LLVM's CodeGen is listed before GCC's**: GlobalISel and the llvm-mos precedent make LLVM the less risky route to a first working compiler, and ABI problems found there are cheaper to fix before the GCC port builds on them. This order can be swapped, or both can run in parallel with more contributors.
 
