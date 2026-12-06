@@ -17,6 +17,9 @@ This repository is the home for C/C++ toolchain support for the [ROCKET88](https
 | 2026-12-06 | SDK routines that report in the **carry flag get C wrappers** that return a `bool` (section 6.3). |
 | 2026-12-06 | Test builds use the unused **"Reserved / debug" I/O range `$FEF0-$FEFF`** for semihosting (section 12.1). |
 | 2026-12-06 | The SDK's `rand` is renamed **`sdk_rand`** (in the misterocket repo), so it doesn't clash with the C library's `rand`. |
+| 2026-12-06 | **Code can be placed anywhere**: in any bank, in slot 6, and in banks on the Rocket88 Computer from v1. The packer aims the **main code bank** at the boot code and the most commonly called routines (sections 7.1, 7.2, 7.4). |
+| 2026-12-06 | mremu will implement the semihosting registers too (section 12.1). |
+| 2026-12-06 | The forks track the **newest stable release series**: binutils 2.47, GCC 16 and LLVM 23 today (section 13). Upstreaming is a stretch goal. For now, users clone the forks. |
 | 2026-12-06 | Bank windows follow the MiSTeRocket docs (section 7.1). **Banking is automatic from the start**: small programs just use the default banks (the reset mapping), and larger ones are packed into banks at link time (section 7.2). |
 
 ## Contents
@@ -143,14 +146,19 @@ Both GCC and Clang need an assembler, a linker and binary utilities that underst
 | `R_R88_HI8` | 8 | ((S′ + A) >> 8) & 0xFF | `ldb #hi(sym)` |
 | `R_R88_PCREL8` | 8 | S + A − (P + 1), must fit −128…127; an error if S and P are in different banks | `JMPR`, `JPNZ`, `JSRR`, … |
 | `R_R88_32` | 32 | S + A | DWARF, far pointers (section 7.3) |
-| `R_R88_PAGE16` | 16 | LMA(S + A) >> 13 | `.word page(sym)`: the MMU page that holds a symbol |
-| `R_R88_PAGE_LO8` | 8 | (LMA(S + A) >> 13) & 0xFF | `lda #lo(page(sym))` |
-| `R_R88_PAGE_HI8` | 8 | (LMA(S + A) >> 13) >> 8 | `lda #hi(page(sym))` |
+| `R_R88_PAGE16` | 16 | PAGE(S + A) | `.word page(sym)`: the bank page that holds a symbol |
+| `R_R88_PAGE_LO8` | 8 | PAGE(S + A) & 0xFF | `lda #lo(page(sym))` |
+| `R_R88_PAGE_HI8` | 8 | PAGE(S + A) >> 8 | `lda #hi(page(sym))` |
 | `R_R88_RELAX` | – | marker | optional linker relaxation (JMP→JMPR, an absolute JMPZ → an inverted JPNZ skip) |
 
 PC-relative offsets are relative to the *next* instruction. Every relative instruction is 2 bytes with the offset last, so the offset byte is at P and the next instruction at P + 1.
 
-`LMA(x)` is the load address of x: the output section's LMA plus x's offset in it. The `PAGE` relocations use 8 KB MMU pages. The page size is a property of the platform, and the Rocket88 Computer's 16 KB window would use a `>> 14` variant (open question 1).
+`PAGE(x)` is (LMA(x) − `__bank_page_base`) >> `__bank_page_shift`. `LMA(x)` is the load address of x: the output section's LMA plus x's offset in it. The base and shift are absolute symbols that the platform's linker script defines, so the same objects work on every platform:
+
+| Platform | `__bank_page_base` | `__bank_page_shift` | |
+|---|---|---|---|
+| MiSTeRocket | 0 | 13 | 8 KB pages: page *n* is SDRAM `n × $2000` |
+| Rocket88 Computer | `$8000` | 14 | 16 KB banks: bank *n* is SDRAM `$8000 + n × $4000` |
 
 ---
 
@@ -235,34 +243,48 @@ The aim is to support MiSTeRocket programs larger than 64 KB from the first rele
 ### 7.1 Memory layout (MiSTeRocket)
 The windows follow the MiSTeRocket docs. Slot 6 is the SDK's window (`SDK_WINDOW_SLOT`): SDK routines map other pages there for a moment and put the page back. Slot 7 holds the workspace and vectors and is never remapped. The far-data helpers (section 7.3) use slot 6 the same way. The code window is slot 5. The MiSTeRocket docs say only that slots 0–6 are the program's to remap, so the code window is this design's choice.
 
+The **main code bank** is everything the reset mapping shows and the program never remaps: slots 0–4, plus slot 6 for code. Boot code and the most-called routines go there (section 7.2).
+
 | CPU range | Slot | Small program (default banks) | Large program (banked) |
 |---|---|---|---|
-| `$0000-$9FFF` | 0–4 | Program image: code, rodata, data | Fixed code, rodata, data, interrupt handlers, bank stubs |
+| `$0000-$9FFF` | 0–4 | Program image: code, rodata, data | Main code bank: boot code, hot routines, rodata, data, bank stubs |
 | `$A000-$BFFF` | 5 | Program image | **Code window**: one code bank at a time |
-| `$C000-$DFFF` | 6 | **SDK window**: nothing of the program's | Same, also the far-data window |
+| `$C000-$DFFF` | 6 | **SDK window**, and code (see below) | Same, also the far-data window |
 | `$E000-$FDFF` | 7 | `.bss`, heap, stack (top `$FE00`) | Same |
 | `$FF00-$FF1F` | 7 | `__r0`…`__r15` (the SDK's R0–R15) | Same |
 | `$FF20-$FFF9` | 7 | SDK workspace (reserved even without the SDK) | Same |
 
-Nothing of the program's is placed in slot 6. An SDK routine that opens its window there would hide it, so code there would vanish while that routine runs, and so would data passed to it by pointer. The compiler can't tell what a pointer points to, so the linker keeps slot 6 empty, and a flat program can be 48 KB. The SDK's own docs allow a hand-written program to use slot 6 when it takes care. A linker-script option can allow the same for C programs.
+**Code can go in slot 6, but data can't.** A routine that opens the window maps another page there and puts slot 6's own page back before it returns. Code in slot 6 can therefore call it, and execution comes back to the right code. Two things can't live there:
+- **Data.** Data in slot 6 that is passed by pointer to a window-using routine would be hidden while that routine reads it. The compiler can't tell what a pointer points to, so all data stays out of slot 6.
+- **Code that runs while the window is open.** This means:
+  - the routines that open the window (marked as such by libmisterocket, the far-data helpers and r88rt);
+  - interrupt handlers and everything they call, since an IRQ can arrive while the window is open;
+  - functions those routines call back.
+
+  The packer keeps all of that out of slot 6.
+
+So a flat program can have 48 KB of anything plus 8 KB more of code, 56 KB in all, which is what a hand-written SDK program gets.
 
 ### 7.2 Banked code: automatic from the start
-The compilers don't need to know about banks. Banking happens at link time:
+The compilers don't need to know about banks. Banking happens at link time, and **any function can be placed anywhere**, apart from the few placement rules below:
 
-- **Small programs just use the default banks.** If the program fits in `$0000-$BFFF`, the linker maps it flat, the way the core leaves the MMU at reset. That means no stubs and no runtime cost, and nothing changes for the programmer.
-- **Larger programs are packed automatically.** Every function is in its own section (`-ffunction-sections` is the default for this target). When the program doesn't fit, the driver runs the **bank packer** (`r88-bank`) between compiling and linking. It reads the objects' sections and relocations and builds the call graph. It keeps fixed what must be fixed, and packs the remaining functions into 8 KB banks.
-  - **Kept fixed:** crt0, interrupt handlers and everything they call, the runtime library, the bank stubs, and all data. Data stays fixed in v1, because a pointer to banked data would go stale when another bank is mapped.
-  - **Packing order:** callers are grouped with their callees, heaviest call edges first, so that few calls cross banks.
-  - **Output:** a linker-script fragment assigning each section to an output section `.bank<P>`, which ld then uses.
+- **Small programs just use the default banks.** If the program fits in the flat layout, the linker maps it the way the core leaves the MMU at reset. That means no stubs and no runtime cost, and nothing changes for the programmer.
+- **Larger programs are packed automatically.** Every function is in its own section (`-ffunction-sections` is the default for this target). When the program doesn't fit, the driver runs the **bank packer** (`r88-bank`) between compiling and linking. It reads the objects' sections, relocations and `.r88.callgraph` notes, and decides where every function goes:
+  - **The main code bank** gets the boot code first: the entry at `$0000`, crt0 or `_sdk_start`, and everything they call before `main`.
+  - **Then it gets the most commonly called routines.** These are ranked by estimated call frequency per byte. By default the estimate comes from the compiler, which records each call site's loop depth in `.r88.callgraph`. A profile can replace it: a run under r88run, which counts calls (`-mbank-profile=`).
+  - **Hot routines repay the space:** a call within the main bank costs nothing extra, and they are called from everywhere.
+  - **Everything else goes into 8 KB banks.** Callers are grouped with their callees, heaviest call edges first, so few calls cross banks.
+  - **What must be in the main bank:** the bank stubs and the bank-call routine, the entry code, raw `interrupt` handlers (their `RTI` can't return through a stub), and all data. Data stays there in v1, because a pointer to banked data would go stale when another bank is mapped.
+  - **Handlers can be anywhere:** C interrupt handlers installed through the SDK (`irq_set`, `nmi_start`) are ordinary functions called by pointer, so they can be placed anywhere.
+  - **Output:** a linker-script fragment assigning each section to the main bank or to an output section `.bank<P>`, which ld then uses.
 - **Banks**: bank *P* is physical page *P* (8 KB), with *P* ≥ 8, after the flat image. Its output section has **VMA = the code window** (`$A000`) and **LMA = P × `$2000`**, so `objcopy -O binary` puts it at its offset in the `.R88` file.
-- **Calls across banks go through stubs the linker makes**, like the long-branch veneers other ports generate. The compiler emits a plain `JSR` with `R_R88_CALL16`. When the target is in a bank and the call site is not in that same bank, ld redirects the call to a stub in fixed memory (`.bank_stubs`), one stub per banked function that needs one.
+- **Calls across banks go through stubs the linker makes**, like the long-branch veneers other ports generate. The compiler emits a plain `JSR` with `R_R88_CALL16`. When the target is in a bank and the call site is not in that same bank, ld redirects the call to a stub in the main code bank (`.bank_stubs`), one stub per banked function that needs one.
   - **What a stub does:** it saves the code window's page, maps `page(callee)`, calls the function, restores the page and returns.
   - **What it preserves:** every argument and result register (A, BC, DD, EE, R0–R7) and the flags (the carry carries SDK results), so the calling convention is unchanged.
-  - **Interrupts:** it masks IRQs (`php`/`sei` … `plp`) only around the MMU write.
+  - **No fixed temporaries:** a stub keeps all its state on the stack, so it is reentrant. An IRQ or NMI handler can call banked code even if it interrupted a stub, and so can a handler that is itself banked.
 - **Function pointers** to banked functions get the stub's address (`R_R88_16`/`LO8`/`HI8` against a banked function always resolve to its stub), so all function pointers stay 16-bit, work with `JSR (BC)`, and work from any bank.
-- **Overrides**: `__attribute__((fixed))` keeps a function in fixed memory (for hot loops), and `__attribute__((bank(P)))` pins one to a bank. Both only label the section, and the packer obeys them.
+- **Overrides**: `__attribute__((fixed))` puts a function in the main code bank, and `__attribute__((bank(P)))` pins one to a bank. Both only label the section, and the packer obeys them. They are for when the estimate is wrong and a profile isn't worth it.
 - **The linker checks what it can't fix**: a relative branch or call (`R_R88_PCREL8`) from one bank to another is an error that names both functions. The compilers only emit relative branches within a function.
-- **NMI handlers** cannot mask interrupts, so the packer keeps everything an NMI handler calls fixed.
 
 ### 7.3 Far data
 - **`__far` qualifier** (a GCC named address space, and a Clang `address_space(1)` with a `__far` macro): a 32-bit pointer holding a **linear address = page × `$2000` + offset**. For SDRAM, that is the physical address. Pages `$8000+` (VRAM, Save RAM, …) get linear addresses ≥ `$1000_0000`, so a far pointer can reach anything the MMU can map, and ordinary pointer arithmetic crosses page boundaries correctly.
@@ -271,7 +293,10 @@ The compilers don't need to know about banks. Banking happens at link time:
 - **Bulk copies** (`memcpy_far`, `memset_far`) use MiSTeRocket DMA through the same mechanism as the SDK's `phys_copy`.
 
 ### 7.4 Rocket88 Computer
-Same model with a 16 KB code-and-data window at `$8000`, an 8-bit page register at `$FE48`, and `>> 14` page relocations. Only one window exists there, so a far-data access from banked code has to map the code back before it returns. That platform gets far data only in v1, and banked code later.
+Same model, with **banked code and far data both in v1**:
+- **The window:** there is one 16 KB window at `$8000-$BFFF`, selected by the 8-bit `BANK` register (`$FE48`). Bank *n* is SDRAM `$8000 + n × $4000`, so bank 0 makes the first 48 KB flat. The linker script sets `__bank_page_base = 0x8000` and `__bank_page_shift = 14` (section 4).
+- **The main code bank** is `$0000-$7FFF` plus the top of memory, and code banks are banks 1–255.
+- **Code and far data share the window.** The far-data helpers (in the main bank) save `BANK`, map the data, access it, and map the caller's code back before they return, so banked code can use far data. The far-loop optimization of section 7.3 is not used in banked code there.
 
 ---
 
@@ -392,7 +417,7 @@ MiSTeRocket's emulator already has a **dependency-free CPU model**, `misterocket
   | `$FEF3` | W | `exit`: stop, with this byte as the exit code |
   | `$FEF4-$FEF7` | R | Cycle counter, low byte first. Reading `$FEF4` latches the rest. |
 
-  On the real core, these addresses read 0 and ignore writes, so a test build that runs there just prints nothing. mremu could adopt the same registers later. It runs compiler test suites fast and headless, and reports a cycle count for benchmarks.
+  On the real core, these addresses read 0 and ignore writes, so a test build that runs there just prints nothing. mremu will implement the same registers (a change in the misterocket repo), so compiled tests also run on the full-system emulator. It runs compiler test suites fast and headless, and reports a cycle count for benchmarks.
 - **Full-system checks** use `mremu --headless` (screenshots, `--event` input) for programs that use video, sound or the SDK.
 - Occasional runs on the Verilog testbenches and real hardware confirm that the emulator matches.
 
@@ -402,7 +427,7 @@ MiSTeRocket's emulator already has a **dependency-free CPU model**, `misterocket
 3. *Codegen unit tests*: LLVM `lit`/FileCheck tests under `llvm/test/CodeGen/R88`, and GCC `gcc.target/r88` DejaGnu tests.
 4. *Execution*: the GCC torture tests (`gcc.c-torture/execute`) through a DejaGnu board file that runs on r88run, the LLVM `test-suite` SingleSource subset, and picolibc's own tests.
 5. *ABI conformance*: a generated test matrix (in the style of GCC's `struct-layout-1` and `compat` tests) with three parties: GCC, Clang, and hand-written assembly that follows the SDK convention.
-6. *Banking*: programs just under and just over the flat 48 KB (no stubs, then automatic banks), calls across many banks, function pointers to banked functions, SDK carry results through stubs, far-pointer walks across page boundaries, and IRQs that fire during bank switches.
+6. *Banking*: programs just under and just over the flat limit (no stubs, then automatic banks), code placed in slot 6, the main bank holding the boot code and the routines the estimate or a profile ranks hottest, calls across many banks, banked interrupt handlers (including an NMI that interrupts a stub), function pointers to banked functions, SDK carry results through stubs, far-pointer walks across page boundaries, and IRQs that fire during bank switches.
 7. *System*: C demos (a C port of `hello.asm` and a sprite demo) on mremu headless with screenshot comparison, then on a MiSTer.
 
 ### 12.3 CI
@@ -435,8 +460,17 @@ r88-backends/
 └── scripts/         build-toolchain.sh (binutils → gcc stage1 → picolibc → gcc final; llvm + runtimes)
 ```
 
-- Pin each fork to a **release branch** (the latest binutils, GCC and LLVM releases when work starts) and rebase onto new releases on a schedule, instead of tracking trunk.
-- Upstreaming: binutils is the most realistic upstream target once stable. LLVM expects an active maintainer community before accepting even an experimental target, and GCC expects a maintainer and test results. Plan for long-lived forks, keep target changes inside `*/r88/` directories to keep rebases cheap, and revisit upstreaming after a release.
+- **Forks**: `SlithyMatt/binutils-gdb`, `SlithyMatt/gcc` and `SlithyMatt/llvm-project` on GitHub. Users clone these (or this repo with its submodules) and build with `scripts/build-toolchain.sh`. Prebuilt releases can come later.
+- **Versions**: each fork's `r88` branch is based on the **newest stable release series**. None of the three projects has LTS releases, so the newest series stands in for one. Today that is:
+
+  | Project | Series | Base | Latest release |
+  |---|---|---|---|
+  | binutils | 2.47 | `binutils-2_47-branch` | 2.47 |
+  | GCC | 16 | `releases/gcc-16` | 16.2.0 |
+  | LLVM | 23 | `release/23.x` | 23.1.7 |
+
+  The point releases of a series are merged in as they come out. Each new major series is rebased onto once it has had its first bug-fix release (GCC *N*.2, LLVM *N*.1.x, binutils *N*.1), instead of tracking trunk.
+- **Upstreaming is a stretch goal.** binutils is the most realistic target once stable. LLVM expects an active maintainer community before accepting even an experimental target, and GCC expects a maintainer and test results. Plan for long-lived forks, keep target changes inside `*/r88/` directories to keep rebases cheap, and revisit upstreaming after a release.
 
 ---
 
@@ -468,14 +502,12 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 - **Register pressure** (one accumulator, one pointer). Both register allocators will struggle. Pseudo-registers and late splitting are the mitigation, and GCC's LRA is the highest-risk piece of the plan.
 - **Code size and speed of SP-relative frames** until static frames land (M7). Early compiled code will be slow and big.
 - **Signed comparison without V** makes signed loops and compares relatively expensive. Unsigned `char` helps.
-- **Bank stub cost**: a cross-bank call adds roughly 30–40 cycles. The packer groups callers with callees, and `__attribute__((fixed))` keeps hot code out of banks.
+- **Bank stub cost**: a cross-bank call adds roughly 30–40 cycles. The packer puts the most-called routines in the main code bank and groups callers with callees. A profile, or `__attribute__((fixed))`, corrects it where the static estimate is wrong.
 - **The packer is new code** with no direct precedent in GNU ld, and its placement quality decides large programs' speed. It is a separate tool, so it can be improved without touching ld.
 - **Far-pointer cost**: every far access maps the window. The loop optimization in M7 matters for asset-heavy games.
 - **The ABI depends on the SDK convention**: changes to it in the misterocket repo now affect the compilers. Treat the convention as frozen once `ABI.md` v0 is published, and keep the two in step.
 - **Fork maintenance cost** over GCC and LLVM release cycles.
 
 **Open questions**
-1. On the Rocket88 Computer, are banked code and 16 KB `PAGE` relocations needed in v1, or only far data?
-2. Should C programs be allowed to put code or data in slot 6 (`$C000-$DFFF`) when they promise not to pass it to window-using SDK routines? The default keeps it empty, so flat programs get 48 KB.
-3. Should mremu implement the `$FEF0-$FEFF` semihosting registers too, so compiler tests can also run on the full-system emulator?
-4. Which upstream release versions should be pinned, and is upstreaming (binutils at least) a goal?
+
+None at the moment.
