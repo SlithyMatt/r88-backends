@@ -499,7 +499,9 @@ def sdk_version(sdk):
     try:
         root = subprocess.run(["git", "-C", sdk, "rev-parse", "--show-toplevel"],
                               capture_output=True, text=True, check=True).stdout.strip()
-        rev = subprocess.run(["git", "-C", sdk, "rev-parse", "--short", "HEAD"],
+        # The last commit that changed the SDK, so that commits elsewhere in
+        # misterocket don't make the generated files out of date
+        rev = subprocess.run(["git", "-C", sdk, "log", "-1", "--format=%h", "--", "."],
                              capture_output=True, text=True, check=True).stdout.strip()
         dirty = subprocess.run(["git", "-C", sdk, "status", "--porcelain", "--", "."],
                                capture_output=True, text=True, check=True).stdout.strip()

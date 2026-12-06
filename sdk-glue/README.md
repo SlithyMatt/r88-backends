@@ -18,7 +18,7 @@ With the misterocket repository beside this one:
 python3 sdk-glue/tools/convert_sdk.py              # rewrite the generated files
 python3 sdk-glue/tools/test_conversion.py          # check them
 ```
-`convert_sdk.py --check` writes nothing and fails if the generated files are out of date, for CI. `--sdk DIR` points at another copy of the SDK. The generated files name the misterocket commit they came from.
+`convert_sdk.py --check` writes nothing and fails if the generated files are out of date, for CI. `--sdk DIR` points at another copy of the SDK. The generated files name the last misterocket commit that changed the SDK, so commits elsewhere in misterocket don't make them out of date.
 
 ## How the SDK maps to the library
 - Each `.ifused` block becomes one file (`text_putc.s`, `mul8.s`, …) with its own section. Once `r88-elf-as` exists, each will be one object in `libmisterocket.a`. The linker then takes a routine only when something uses one of its names, as `.ifused` does, and a program's own definition of a name keeps the library's out.
