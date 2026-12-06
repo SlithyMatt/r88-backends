@@ -18,7 +18,7 @@ This repository is the home for C/C++ toolchain support for the [ROCKET88](https
 | 2026-12-06 | Test builds use the unused **"Reserved / debug" I/O range `$FEF0-$FEFF`** for semihosting (section 12.1). |
 | 2026-12-06 | The SDK's `rand` is renamed **`sdk_rand`** (in the misterocket repo), so it doesn't clash with the C library's `rand`. |
 | 2026-12-06 | **Code can be placed anywhere**: in any bank, in slot 6, and in banks on the Rocket88 Computer from v1. The packer aims the **main code bank** at the boot code and the most commonly called routines (sections 7.1, 7.2, 7.4). |
-| 2026-12-06 | mremu will implement the semihosting registers too (section 12.1). |
+| 2026-12-06 | mremu implements the semihosting registers too, with `--semihost` (section 12.1). |
 | 2026-12-06 | The forks track the **newest stable release series**: binutils 2.47, GCC 16 and LLVM 23 today (section 13). Upstreaming is a stretch goal. For now, users clone the forks. |
 | 2026-12-06 | Bank windows follow the MiSTeRocket docs (section 7.1). **Banking is automatic from the start**: small programs just use the default banks (the reset mapping), and larger ones are packed into banks at link time (section 7.2). |
 
@@ -417,7 +417,7 @@ MiSTeRocket's emulator already has a **dependency-free CPU model**, `misterocket
   | `$FEF3` | W | `exit`: stop, with this byte as the exit code |
   | `$FEF4-$FEF7` | R | Cycle counter, low byte first. Reading `$FEF4` latches the rest. |
 
-  On the real core, these addresses read 0 and ignore writes, so a test build that runs there just prints nothing. mremu will implement the same registers (a change in the misterocket repo), so compiled tests also run on the full-system emulator. It runs compiler test suites fast and headless, and reports a cycle count for benchmarks.
+  On the real core, these addresses read 0 and ignore writes, so a test build that runs there just prints nothing. **mremu implements the same registers** when run with `--semihost` (misterocket `ea490ed`; without the option it matches the core), so compiled tests also run on the full-system emulator. The cycle counter counts CPU cycles as the instruction docs do (two microcode steps each), not SDRAM wait clocks. r88run runs compiler test suites fast and headless, and reports a cycle count for benchmarks.
 - **Full-system checks** use `mremu --headless` (screenshots, `--event` input) for programs that use video, sound or the SDK.
 - Occasional runs on the Verilog testbenches and real hardware confirm that the emulator matches.
 
