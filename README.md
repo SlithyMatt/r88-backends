@@ -8,9 +8,9 @@ Status: **binutils in progress** (milestone M2). See [docs/DESIGN.md](docs/DESIG
 |---|---|
 | [docs/](docs) | The design, and the ELF definition |
 | [isa/](isa) | `opcodes.tsv`, the one description of the instruction set, made from the rocket88 docs; `gen_binutils.py` writes binutils' opcode table from it |
-| [bsp/](bsp) | Board linker scripts (MiSTeRocket, flat, for now) |
+| [bsp/](bsp) | Board linker scripts (MiSTeRocket, flat and banked), and `r88-bank`, the bank packer |
 | [sdk-glue/](sdk-glue) | The MiSTeRocket SDK converted for the GNU toolchain, with C headers |
-| [tests/](tests) | Encoding tests (gas against r88asm) and link tests (programs run on mremu) |
+| [tests/](tests) | Encoding tests (gas against r88asm), link tests and bank packer tests (programs run on mremu) |
 | [scripts/](scripts) | Building the toolchain |
 
 ## Building binutils
@@ -20,5 +20,15 @@ git clone -b r88 --filter=blob:none https://github.com/SlithyMatt/binutils-gdb.g
 scripts/build-binutils.sh           # installs r88-elf-as, r88-elf-ld, ... in ../r88-build/install/bin
 python3 tests/encoding/test_encoding.py
 python3 tests/link/test_link.py     # needs ../misterocket, for mremu
+python3 tests/bank/test_bank.py
 ```
+
+## Banked programs
+A MiSTeRocket program too big for the flat 48 KB is linked with a script the bank packer writes. Give `r88-bank` the same files as ld, in the same order:
+```
+bsp/r88-bank -o prog.ld entry.o main.o ... libmisterocket.a
+r88-elf-ld -T prog.ld -o prog.elf entry.o main.o ... libmisterocket.a
+r88-elf-objcopy -O binary prog.elf prog.R88
+```
+If the program fits, `prog.ld` is the flat script. `--map FILE` lists where each section went and why; `-v` gives a summary.
 Building needs a C compiler, make, bison and flex. Changing the fork's `configure.ac` or `Makefile.am` files also needs autoconf 2.69 and automake 1.15.1 exactly: `scripts/setup-autotools.sh` builds them.

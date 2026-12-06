@@ -1,0 +1,581 @@
+#!/usr/bin/env python3
+"""r88-bank: the Rocket88 bank packer (docs/DESIGN.md 7.2).
+
+Reads the objects and archives a program will be linked from, decides
+which code goes in the main code bank and which in each code bank, and
+writes the linker script to link it with:
+
+    r88-bank [options] -o prog.ld crt.o main.o ... -L dir -lfoo
+    r88-elf-ld -T prog.ld -o prog.elf crt.o main.o ... -L dir -lfoo
+
+Give it the same files, in the same order, as ld. If the program fits in
+the board's flat layout, the script is the board's flat script, and
+nothing is banked. Otherwise every code section is placed:
+
+  - In the main code bank: the entry code and everything it refers to
+    before main (the boot code); code that is addressed as data, which
+    can't be reached through a stub; sections named .text.fixed.*; then
+    the most-called routines, by calls per byte, while they fit.
+  - In code bank P: sections named .text.bank<P>.*.
+  - The rest in code banks, callers grouped with their callees, heaviest
+    call edges first.
+
+Sections joined by a relative branch are placed together. Data always
+stays in the main bank. Placement is by input section, so each function
+should have its own (-ffunction-sections, or one .text.<fn> per function
+in assembly).
+
+Without a profile, a function's calls are counted from its call sites.
+--profile FILE takes the counts from a run instead: lines of
+"count symbol", such as r88run will write.
+
+Only the Python standard library is needed.
+"""
+
+import argparse
+import os
+import re
+import struct
+import sys
+
+BOARDS = {
+    # window: the code window's VMA and size; base, shift: PAGE() as in
+    # docs/ELF.md; first: the first page a code bank may use; main: the
+    # main code bank's size when banked; flat: what a program may use
+    # without banks; scripts relative to this file.
+    "misterocket": dict(window=0xA000, size=0x2000, base=0, shift=13, first=8,
+                        main=0xA000, flat=0xC000,
+                        flat_script="misterocket/misterocket.ld",
+                        banked_script="misterocket/misterocket-banked.ld"),
+}
+
+R_8, R_16, R_CALL16, R_LO8, R_HI8, R_PCREL8, R_32 = 1, 2, 3, 4, 5, 6, 7
+COMMON_STUB_SIZE, STUB_SIZE = 80, 15        # .bank_stubs (docs/ELF.md)
+EM_R88 = 0x5288
+SHT_SYMTAB, SHT_RELA, SHT_NOBITS = 2, 4, 8
+SHF_ALLOC, SHF_EXEC = 2, 4
+STT_FUNC, STT_SECTION = 2, 3
+SHN_UNDEF, SHN_ABS, SHN_COMMON = 0, 0xFFF1, 0xFFF2
+
+
+class Error(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Objects and archives
+
+class Unit:
+    """An input section: what the packer places."""
+
+    def __init__(self, obj, name, size, code, data):
+        self.obj, self.name, self.size = obj, name, size
+        self.code = code            # executable: the packer places it
+        self.data = data            # loaded into the image (not .bss)
+        self.refs = []              # (type, target Unit, value, is_func, symbol name)
+        self.pin = None             # None, "main" or a page number
+        self.why = ""               # why it is pinned
+        self.calls_in = 0           # call sites (or profile counts) that call it
+        self.place = None           # "main" or a page number
+        self.group = self           # union-find: sections joined by relative branches
+
+    def label(self):
+        return "%s(%s)" % (self.obj.display, self.name)
+
+
+class Object:
+    def __init__(self, display, pattern, data):
+        self.display = display      # for messages
+        self.pattern = pattern      # how a linker script names the file
+        self.units = {}             # by section name
+        self.by_index = {}          # section index -> Unit
+        self.syms = []              # (name, value, type, bind, shndx)
+        self.relas = []             # (section index, [(offset, type, sym, addend)])
+        self.parse(data)
+
+    def parse(self, d):
+        if d[:4] != b"\x7fELF" or d[4] != 1 or d[5] != 1:
+            raise Error("%s: not a 32-bit little-endian ELF object" % self.display)
+        machine, = struct.unpack_from("<H", d, 18)
+        if machine != EM_R88:
+            raise Error("%s: not a Rocket88 object (machine %#x)" % (self.display, machine))
+        shoff, = struct.unpack_from("<I", d, 0x20)
+        shentsize, shnum, shstrndx = struct.unpack_from("<HHH", d, 0x2E)
+        shdrs = [struct.unpack_from("<10I", d, shoff + i * shentsize) for i in range(shnum)]
+
+        def strtab(i, off):
+            base = shdrs[i][4] + off
+            return d[base:d.index(b"\0", base)].decode("latin-1")
+
+        for i, (name, typ, flags, _, off, size, link, info, _, _) in enumerate(shdrs):
+            sname = strtab(shstrndx, name)
+            if typ == SHT_SYMTAB:
+                for j in range(size // 16):
+                    n, value, _, st_info, _, shndx = struct.unpack_from("<IIIBBH", d, off + 16 * j)
+                    self.syms.append((strtab(link, n) if n else "", value, st_info & 15,
+                                      st_info >> 4, shndx))
+            elif typ == SHT_RELA:
+                rels = [struct.unpack_from("<IIi", d, off + 12 * j) for j in range(size // 12)]
+                self.relas.append((info, [(o, r & 0xFF, r >> 8, a) for o, r, a in rels]))
+            elif flags & SHF_ALLOC and size:
+                u = self.units.get(sname)
+                if u is None:
+                    u = self.units[sname] = Unit(self, sname, 0, bool(flags & SHF_EXEC),
+                                                 typ != SHT_NOBITS)
+                u.size += size      # two sections of one name: ld can't tell them apart
+                self.by_index[i] = u
+
+    def defined(self):
+        """Global definitions: (name, Unit or None, value, type, weak)."""
+        for name, value, typ, bind, shndx in self.syms:
+            if bind in (1, 2) and shndx != SHN_UNDEF:
+                yield name, self.by_index.get(shndx), value, typ, bind == 2
+
+    def undefined(self):
+        for name, _, _, bind, shndx in self.syms:
+            if bind in (1, 2) and shndx == SHN_UNDEF and name:
+                yield name
+
+
+def archive_members(path, data):
+    """(member name, bytes) for each object in a GNU ar archive."""
+    if data[:8] != b"!<arch>\n":
+        raise Error("%s: not an archive" % path)
+    pos, longnames = 8, b""
+    while pos + 60 <= len(data):
+        hdr = data[pos:pos + 60]
+        name = hdr[:16].decode("latin-1").rstrip()
+        size = int(hdr[48:58].decode("latin-1").strip())
+        body = data[pos + 60:pos + 60 + size]
+        pos += 60 + size + (size & 1)
+        if name == "/" or name == "/SYM64/":
+            continue
+        if name == "//":
+            longnames = body
+            continue
+        if name.startswith("/") and name[1:].isdigit():
+            off = int(name[1:])
+            name = longnames[off:longnames.index(b"/\n", off)].decode("latin-1")
+        elif name.endswith("/"):
+            name = name[:-1]
+        yield name, body
+
+
+def glob_quote(path):
+    if re.search(r"[*?\[\]\s()]", path):
+        raise Error("%s: the linker script can't name a file whose name has "
+                    "wildcard characters, spaces or parentheses" % path)
+    return path
+
+
+def load(inputs, libdirs, undefined):
+    """The objects ld will link, in its order: every plain object, and the
+    archive members that define a symbol something before needs, as ld
+    pulls them (each archive is searched until it gives no more)."""
+    objs, defs, undef = [], {}, set(undefined)
+
+    def add(o):
+        objs.append(o)
+        for name, unit, value, typ, weak in o.defined():
+            if name not in defs or (defs[name][3] and not weak):
+                defs[name] = (unit, value, typ, weak)
+        for name in o.undefined():
+            undef.add(name)
+        undef.difference_update(defs)
+
+    for item in inputs:
+        path = item
+        if item.startswith("-l"):
+            cands = [os.path.join(d, "lib%s.a" % item[2:]) for d in libdirs]
+            path = next((c for c in cands if os.path.exists(c)), None)
+            if path is None:
+                raise Error("can't find %s in %s" % (item, " ".join(libdirs) or "no -L directory"))
+        data = open(path, "rb").read()
+        if data[:8] != b"!<arch>\n":
+            add(Object(path, glob_quote(path), data))
+            continue
+        members = [Object("%s(%s)" % (path, m), "%s:%s" % (glob_quote(path), glob_quote(m)), b)
+                   for m, b in archive_members(path, data)]
+        taken = set()
+        while True:
+            more = False
+            for i, m in enumerate(members):
+                if i not in taken and any(n in undef for n, _, _, _, _ in m.defined()):
+                    taken.add(i)
+                    add(m)
+                    more = True
+            if not more:
+                break
+    return objs, defs
+
+
+def resolve(objs, defs):
+    """Each unit's references, from its relocations."""
+    for o in objs:
+        for secidx, rels in o.relas:
+            src = o.by_index.get(secidx)
+            if src is None:
+                continue                # a non-loaded section (DWARF, notes)
+            for _, typ, symidx, addend in rels:
+                name, value, styp, bind, shndx = o.syms[symidx]
+                if bind == 0 or shndx != SHN_UNDEF:
+                    if shndx in (SHN_ABS, SHN_COMMON):
+                        continue
+                    tgt = o.by_index.get(shndx)
+                    if bind != 0 and name in defs and not defs[name][3]:
+                        tgt, value, styp = defs[name][0], defs[name][1], defs[name][2]
+                else:
+                    if name not in defs:
+                        continue        # defined by the script, or ld will say so
+                    tgt, value, styp, _ = defs[name]
+                if tgt is None:
+                    continue
+                if styp == STT_SECTION:
+                    name = "%s+%#x" % (tgt.name, addend + (typ == R_PCREL8))
+                src.refs.append((typ, tgt, value + addend, styp == STT_FUNC, name))
+
+
+# ---------------------------------------------------------------------------
+# Placement
+
+def find(u):
+    while u.group is not u:
+        u.group = u.group.group
+        u = u.group
+    return u
+
+
+def union(a, b):
+    a, b = find(a), find(b)
+    if a is not b:
+        b.group = a
+
+
+def reachable(roots, stop=()):
+    seen, todo = set(), list(roots)
+    while todo:
+        u = todo.pop()
+        if u in seen:
+            continue
+        seen.add(u)
+        for _, t, _, _, name in u.refs:
+            if name not in stop:
+                todo.append(t)
+    return seen
+
+
+def plan(objs, defs, board, args, log):
+    units = [u for o in objs for u in o.units.values()]
+    roots = [u for u in units if u.name in (".text.entry", ".vectors")]
+    for s in [args.entry] + args.undefined:
+        if s in defs and defs[s][0] is not None:
+            roots.append(defs[s][0])
+    if args.gc_sections:
+        live = reachable(roots)
+        units = [u for u in units if u in live]
+    code = [u for u in units if u.code]
+    image = sum(u.size for u in units if u.data)
+
+    pinned_bank = [u for u in code if re.match(r"\.text\.bank\d+\.", u.name)]
+    if image <= board["flat"] and not pinned_bank:
+        log("%d bytes of code and data fit the flat layout: no banks" % image)
+        for u in code:
+            u.place = "main"
+        return None
+
+    # Calls: from call sites, or from the profile
+    for u in code:
+        for typ, t, _, _, _ in u.refs:
+            if typ in (R_CALL16, R_PCREL8) and t is not u and t.code:
+                t.calls_in += 1
+    if args.profile:
+        for u in code:
+            u.calls_in = 0
+        for line in open(args.profile):
+            f = line.split()
+            if len(f) == 2 and f[0].isdigit() and f[1] in defs and defs[f[1]][0] is not None:
+                defs[f[1]][0].calls_in += int(f[0])
+
+    def pin(u, where, why):
+        if u.pin is not None and u.pin != where:
+            raise Error("%s can't be both in %s (%s) and in %s (%s)" % (
+                u.label(), where_name(u.pin), u.why, where_name(where), why))
+        u.pin, u.why = where, why
+
+    for u in code:
+        m = re.match(r"\.text\.bank(\d+)\.", u.name)
+        if u.name.startswith(".text.fixed."):
+            pin(u, "main", "named .text.fixed.*")
+        elif m:
+            page = int(m.group(1))
+            if page < board["first"] or page >= (1 << 16):
+                raise Error("%s: page %d can't be a code bank (the first is %d)" % (
+                    u.label(), page, board["first"]))
+            pin(u, page, "named .text.bank%d.*" % page)
+    for u in reachable(roots, stop=set(args.boot_stop)):
+        if u.code:
+            pin(u, "main", "boot code")
+    for u in units:
+        for typ, t, _, is_func, name in u.refs:
+            if t.code and typ == R_PCREL8 and t is not u:
+                union(u, t)
+            elif t.code and typ in (R_8, R_16, R_LO8, R_HI8) and not is_func and t is not u:
+                pin(t, "main", "%s is addressed as data from %s" % (name, u.label()))
+
+    # Sections joined by relative branches move together
+    groups = {}
+    for u in code:
+        groups.setdefault(find(u), []).append(u)
+    groups = list(groups.values())
+    for g in groups:
+        pins = {u.pin for u in g if u.pin is not None}
+        if len(pins) > 1:
+            raise Error("relative branches join %s, which are pinned to different places" %
+                        ", ".join(u.label() for u in g))
+        if pins:
+            where = pins.pop()
+            for u in g:
+                if u.pin is None:
+                    pin(u, where, "a relative branch joins it to " +
+                        next(v.label() for v in g if v.pin is not None and v is not u))
+
+    # The main code bank: what's pinned, then the hottest while they fit.
+    # The stub estimate assumes every call out of the main bank crosses
+    # banks, so it can only shrink when the banks are packed.
+    main_used = image - sum(u.size for u in code)       # data, rodata
+    stubs = Stubs(code)
+    for g in groups:
+        if g[0].pin == "main":
+            for u in g:
+                u.place = "main"
+                main_used += u.size
+            stubs.to_main(g)
+    budget = board["main"]
+    if main_used + stubs.size() > budget:
+        raise Error("the main code bank needs %d bytes for data, the boot code and pinned "
+                    "code, and has %d" % (main_used + stubs.size(), budget))
+    free = [g for g in groups if g[0].pin is None]
+    free.sort(key=lambda g: (-sum(u.calls_in for u in g) / max(1, sum(u.size for u in g)),
+                             sum(u.size for u in g), g[0].label()))
+    for g in free:
+        size = sum(u.size for u in g)
+        if not any(u.calls_in for u in g):
+            break
+        after = stubs.size_if_main(g)
+        if main_used + size + after <= budget:
+            for u in g:
+                u.place = "main"
+            main_used += size
+            stubs.to_main(g)
+
+    # The banks
+    banks = pack(groups, board, log)
+    for page, members in banks.items():
+        for g in members:
+            for u in g:
+                u.place = page
+    n = count_stubs(code)
+    log("main code bank: %d of %d bytes (%d stubs); %d code banks" % (
+        image - sum(u.size for u in code if u.place != "main") + COMMON_STUB_SIZE * (n > 0)
+        + STUB_SIZE * n, budget, n, len(banks)))
+    return banks
+
+
+def where_name(w):
+    return "the main code bank" if w == "main" else "code bank %d" % w
+
+
+class Stubs:
+    """Upper bound on .bank_stubs while filling the main bank: a stub for
+    every function outside the main bank that is called from another
+    section or addressed."""
+
+    def __init__(self, code):
+        self.need = {}              # (unit, value) -> set of reasons
+        self.of_unit = {}
+        for u in code:
+            for typ, t, value, is_func, _ in u.refs:
+                if not t.code:
+                    continue
+                if (typ == R_CALL16 and t is not u) or (typ in (R_16, R_LO8, R_HI8) and is_func):
+                    self.need.setdefault((t, value), True)
+                    self.of_unit.setdefault(t, set()).add(value)
+        self.n = len(self.need)
+
+    def to_main(self, g):
+        for u in g:
+            self.n -= len(self.of_unit.pop(u, ()))
+
+    def size_if_main(self, g):
+        n = self.n - sum(len(self.of_unit.get(u, ())) for u in g)
+        return COMMON_STUB_SIZE + STUB_SIZE * n if n else 0
+
+    def size(self):
+        return COMMON_STUB_SIZE + STUB_SIZE * self.n if self.n else 0
+
+
+def count_stubs(code):
+    """The stubs ld will make, once everything is placed."""
+    need = set()
+    for u in code:
+        for typ, t, value, is_func, _ in u.refs:
+            if not t.code or t.place == "main":
+                continue
+            if (typ == R_CALL16 and t.place != u.place) or (typ in (R_16, R_LO8, R_HI8) and is_func):
+                need.add((t, value))
+    return len(need)
+
+
+def pack(groups, board, log):
+    """Code banks: clusters of groups, merged along the heaviest call edges
+    while they fit in a bank, then packed first-fit decreasing."""
+    cap = board["size"]
+    left = [g for g in groups if g[0].place != "main"]
+    banks = {}                      # page -> [group]
+    pinned = [g for g in left if g[0].pin is not None]
+    for g in pinned:
+        banks.setdefault(g[0].pin, []).append(g)
+    for page, gs in banks.items():
+        size = sum(u.size for g in gs for u in g)
+        if size > cap:
+            raise Error("code bank %d is pinned %d bytes, and holds %d" % (page, size, cap))
+    free = [g for g in left if g[0].pin is None]
+    for g in free:
+        size = sum(u.size for u in g)
+        if size > cap:
+            raise Error("%s is %d bytes, and a code bank holds %d" % (
+                " + ".join(u.label() for u in g), size, cap))
+
+    # Clusters along call edges
+    cluster = {id(g): [g] for g in free}
+    of = {}
+    for g in free:
+        for u in g:
+            of[u] = id(g)
+    weight = {}
+    for g in free:
+        for u in g:
+            for typ, t, _, _, _ in u.refs:
+                if typ == R_CALL16 and t in of and of[t] != of[u]:
+                    key = tuple(sorted((of[u], of[t])))
+                    weight[key] = weight.get(key, 0) + 1
+    size = {k: sum(u.size for g in v for u in g) for k, v in cluster.items()}
+    head = {k: k for k in cluster}
+
+    def top(k):
+        while head[k] != k:
+            k = head[k]
+        return k
+
+    for (a, b), w in sorted(weight.items(), key=lambda e: (-e[1], e[0])):
+        a, b = top(a), top(b)
+        if a != b and size[a] + size[b] <= cap:
+            cluster[a] += cluster.pop(b)
+            size[a] += size.pop(b)
+            head[b] = a
+
+    # First-fit decreasing into banks, after the pinned ones
+    used = {p: sum(u.size for g in gs for u in g) for p, gs in banks.items()}
+    page = board["first"]
+    order = sorted(cluster, key=lambda k: (-size[k], k))
+    for k in order:
+        p = next((p for p in sorted(used) if used[p] + size[k] <= cap), None)
+        if p is None:
+            while page in used:
+                page += 1
+            p = page
+            used[p] = 0
+            banks[p] = []
+        banks[p] += cluster[k]
+        used[p] += size[k]
+    return dict(sorted(banks.items()))
+
+
+# ---------------------------------------------------------------------------
+# Output
+
+def script(objs, banks, board, here):
+    if banks is None:
+        return open(os.path.join(here, board["flat_script"])).read()
+    text = open(os.path.join(here, board["banked_script"])).read()
+    out = []
+    for page, gs in banks.items():
+        lma = board["base"] + (page << board["shift"])
+        out.append("  .bank%d 0x%04X : AT (0x%X)\n  {" % (page, board["window"], lma))
+        # A group's sections together, in their order in the input, which
+        # is how the assembler or compiler expects them
+        order = {u: i for i, u in enumerate(u for o in objs for u in o.units.values())}
+        for g in sorted(gs, key=lambda g: min(order[u] for u in g)):
+            for u in sorted(g, key=lambda u: order[u]):
+                out.append("    %s(%s)" % (u.obj.pattern, u.name))
+        out.append("  }")
+    marker = "  /* @R88_BANKS@ */\n"
+    if marker not in text:
+        raise Error("%s has no @R88_BANKS@ line" % board["banked_script"])
+    return text.replace(marker, "\n".join(out) + "\n")
+
+
+def report(objs, banks, board):
+    lines = []
+    code = [u for o in objs for u in o.units.values() if u.code]
+    places = [("main", [u for u in code if u.place == "main"])]
+    if banks:
+        places += [(p, [u for g in gs for u in g]) for p, gs in banks.items()]
+    for where, us in places:
+        lines.append("%s: %d bytes" % (where_name(where), sum(u.size for u in us)))
+        for u in sorted(us, key=lambda u: (-u.calls_in, u.label())):
+            lines.append("  %6d  %4d calls  %s%s" % (u.size, u.calls_in, u.label(),
+                                                     "  [%s]" % u.why if u.pin is not None else ""))
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="r88-bank", description=__doc__.split("\n")[0],
+                                 epilog="The rest of the arguments are the files ld links, "
+                                        "and -L and -l options.")
+    ap.add_argument("-o", dest="output", required=True, help="the linker script to write")
+    ap.add_argument("--board", default="misterocket", choices=sorted(BOARDS))
+    ap.add_argument("--map", help="write where each section went, with its size and calls")
+    ap.add_argument("--profile", help="call counts from a run: lines of 'count symbol'")
+    ap.add_argument("--gc-sections", action="store_true", help="as ld will be given")
+    ap.add_argument("-e", "--entry", default="_start")
+    ap.add_argument("-u", "--undefined", action="append", default=[])
+    ap.add_argument("--boot-stop", action="append", default=["main"], metavar="SYM",
+                    help="where the boot code ends (default: main)")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    args, rest = ap.parse_known_args(argv)
+    libdirs, inputs = [], []
+    it = iter(rest)
+    for a in it:
+        if a == "-L":
+            libdirs.append(next(it))
+        elif a.startswith("-L"):
+            libdirs.append(a[2:])
+        elif a == "-l":
+            inputs.append("-l" + next(it))
+        elif a.startswith("-l") or not a.startswith("-"):
+            inputs.append(a)
+        else:
+            ap.error("unknown option %s" % a)
+    if not inputs:
+        ap.error("no input files")
+    board = BOARDS[args.board]
+    log = (lambda m: print("r88-bank: " + m, file=sys.stderr)) if args.verbose else (lambda m: None)
+    try:
+        objs, defs = load(inputs, libdirs, [args.entry] + args.undefined)
+        resolve(objs, defs)
+        banks = plan(objs, defs, board, args, log)
+        text = script(objs, banks, board, os.path.dirname(os.path.realpath(__file__)))
+    except (Error, OSError) as e:
+        print("r88-bank: %s" % e, file=sys.stderr)
+        return 1
+    with open(args.output, "w") as f:
+        f.write(text)
+    if args.map:
+        with open(args.map, "w") as f:
+            f.write(report(objs, banks, board))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

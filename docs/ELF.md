@@ -54,6 +54,8 @@ The usual `.text`, `.rodata`, `.data`, `.bss`, `.init_array`, `.fini_array` and 
 | Section | Use |
 |---|---|
 | `.text.<fn>` | One per function (`-ffunction-sections` is the compilers' default), so the bank packer can place each one |
+| `.text.fixed.<fn>` | A function the bank packer must keep in the main code bank (`__attribute__((fixed))`) |
+| `.text.bank<P>.<fn>` | A function the bank packer must put in code bank *P* (`__attribute__((bank(P)))`) |
 | `.bank_stubs` | The stubs ld makes for calls into banks (below). The board's script places this input section in the main code bank; ld creates it. |
 | `.bank<P>` | Output section for code bank *P* (VMA = the code window, LMA = *P* × page size) |
 | `.far.rodata`, `.far.data` | Far data (DESIGN.md 7.3) |
