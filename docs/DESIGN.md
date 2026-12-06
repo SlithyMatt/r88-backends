@@ -282,12 +282,12 @@ The compilers don't need to know about banks. Banking happens at link time, and 
   - **Output:** a linker-script fragment assigning each section to the main bank or to an output section `.bank<P>`, which ld then uses.
 - **Banks**: bank *P* is physical page *P* (8 KB), with *P* ≥ 8, after the flat image. Its output section has **VMA = the code window** (`$A000`) and **LMA = P × `$2000`**, so `objcopy -O binary` puts it at its offset in the `.R88` file.
 - **Calls across banks go through stubs the linker makes**, like the long-branch veneers other ports generate. The compiler emits a plain `JSR` with `R_R88_CALL16`. When the target is in a bank and the call site is not in that same bank, ld redirects the call to a stub in the main code bank (`.bank_stubs`), one stub per banked function that needs one.
-  - **What a stub does:** it saves the code window's page, maps `page(callee)`, calls the function, restores the page and returns.
+  - **What a stub does:** it saves the code window's page, maps `page(callee)`, calls the function, restores the page and returns. ld writes the stubs itself, so no runtime library is needed: 80 bytes of shared save and restore code, then 15 bytes per stub (ELF.md gives the layout). The board's linker script names the page register (`__bank_select`), so the same ld serves MiSTeRocket's 16-bit MMU slot and the Rocket88 Computer's 8-bit `BANK` register.
   - **What it preserves:** every argument and result register (A, BC, DD, EE, R0–R7) and the flags (the carry carries SDK results), so the calling convention is unchanged.
   - **No fixed temporaries:** a stub keeps all its state on the stack, so it is reentrant. An IRQ or NMI handler can call banked code even if it interrupted a stub, and so can a handler that is itself banked.
 - **Function pointers** to banked functions get the stub's address (`R_R88_16`/`LO8`/`HI8` against a banked function always resolve to its stub), so all function pointers stay 16-bit, work with `JSR (BC)`, and work from any bank.
 - **Overrides**: `__attribute__((fixed))` puts a function in the main code bank, and `__attribute__((bank(P)))` pins one to a bank. Both only label the section, and the packer obeys them. They are for when the estimate is wrong and a profile isn't worth it.
-- **The linker checks what it can't fix**: a relative branch or call (`R_R88_PCREL8`) from one bank to another is an error that names both functions. The compilers only emit relative branches within a function.
+- **The linker checks what it can't fix**: a relative branch or call (`R_R88_PCREL8`) from one bank to another is an error, and so is a reference into a bank from outside it that a stub can't fix, such as the address of data in a bank. ld names the place and the target. The compilers only emit relative branches within a function.
 
 ### 7.3 Far data
 - **`__far` qualifier** (a GCC named address space, and a Clang `address_space(1)` with a `__far` macro): a 32-bit pointer holding a **linear address = page × `$2000` + offset**. For SDRAM, that is the physical address. Pages `$8000+` (VRAM, Save RAM, …) get linear addresses ≥ `$1000_0000`, so a far pointer can reach anything the MMU can map, and ordinary pointer arithmetic crosses page boundaries correctly.
@@ -451,7 +451,7 @@ r88-backends/
 │   ├── gcc
 │   └── llvm-project
 ├── sim/             r88run (uses misterocket's cpu.c)
-├── runtime/         r88rt: helpers, the bank-call routine stubs use, far access, crt0, setjmp
+├── runtime/         r88rt: helpers, far access, crt0, setjmp
 ├── bsp/             per-board linker scripts, the bank packer (r88-bank), headers, startup
 │   ├── misterocket/
 │   ├── r88computer/
@@ -497,7 +497,7 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 | **M8** | Debugging (optional) | DWARF line tables (bank-aware: banked code shares VMAs, so debug info uses LMA), then a GDB stub in r88run | Source-level stepping, including in banked code. |
 | **M9** | Optional extras | LLD port, banking data as well as code, Rust via the LLVM target, the first ISA extension once one is defined | As desired. |
 
-**M2 progress.** Done: the `r88` branch of binutils 2.47 with bfd (`elf32-r88`, all ELF.md relocations including PAGE), opcodes (table generated from `isa/opcodes.tsv`, disassembler), gas, ld (a default emulation), readelf and objcopy; `bsp/misterocket/misterocket.ld` (flat); `tests/encoding` (every instruction in every form: gas and r88asm give the same bytes, and objdump's output assembles back to them); and `tests/link` (all of libmisterocket assembles with gas, and a program linked against `libmisterocket.a` runs on mremu with `--semihost`). Still to do: bank stubs and the bank-crossing check in ld, `r88-bank`, and the banked, r88computer and ROM scripts. The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), a fork of the gnutools/binutils-gdb mirror.
+**M2 progress.** Done: the `r88` branch of binutils 2.47 with bfd (`elf32-r88`, all ELF.md relocations including PAGE), opcodes (table generated from `isa/opcodes.tsv`, disassembler), gas, ld (a default emulation), readelf and objcopy; `bsp/misterocket/misterocket.ld` (flat); `tests/encoding` (every instruction in every form: gas and r88asm give the same bytes, and objdump's output assembles back to them); and `tests/link` (all of libmisterocket assembles with gas, and a program linked against `libmisterocket.a` runs on mremu with `--semihost`). Also done: bank stubs and the bank-crossing checks in ld, tested by a program with two code banks that runs on mremu while an NMI calls banked code through the stubs (`tests/link/banked.s`). Still to do: `r88-bank`, and the banked, r88computer and ROM scripts. The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), a fork of the gnutools/binutils-gdb mirror.
 
 **Why binutils before either compiler**: GCC cannot emit objects without gas and ld, and the LLVM MC layer is easiest to verify byte for byte against an independent assembler. Banking also lives mostly in the linker, so it can be tested with hand-written assembly before either compiler exists. **Why LLVM's CodeGen is listed before GCC's**: GlobalISel and the llvm-mos precedent make LLVM the less risky route to a first working compiler, and ABI problems found there are cheaper to fix before the GCC port builds on them. This order can be swapped, or both can run in parallel with more contributors.
 
@@ -509,7 +509,7 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 - **Register pressure** (one accumulator, one pointer). Both register allocators will struggle. Pseudo-registers and late splitting are the mitigation, and GCC's LRA is the highest-risk piece of the plan.
 - **Code size and speed of SP-relative frames** until static frames land (M7). Early compiled code will be slow and big.
 - **Signed comparison without V** makes signed loops and compares relatively expensive. Unsigned `char` helps.
-- **Bank stub cost**: a cross-bank call adds roughly 30–40 cycles. The packer puts the most-called routines in the main code bank and groups callers with callees. A profile, or `__attribute__((fixed))`, corrects it where the static estimate is wrong.
+- **Bank stub cost**: a cross-bank call adds 188 cycles to a plain `JSR`/`RTS`, the price of keeping every register and flag and being reentrant. The packer puts the most-called routines in the main code bank and groups callers with callees. A profile, or `__attribute__((fixed))`, corrects it where the static estimate is wrong.
 - **The packer is new code** with no direct precedent in GNU ld, and its placement quality decides large programs' speed. It is a separate tool, so it can be improved without touching ld.
 - **Far-pointer cost**: every far access maps the window. The loop optimization in M7 matters for asset-heavy games.
 - **The ABI depends on the SDK convention**: changes to it in the misterocket repo now affect the compilers. Treat the convention as frozen once `ABI.md` v0 is published, and keep the two in step.

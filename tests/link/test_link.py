@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Link tests: build libmisterocket.a with GNU as and ar, link a program
 against it with ld and bsp/misterocket/misterocket.ld, make a .R88 file
-with objcopy, and run it on mremu with --semihost.
+with objcopy, and run it on mremu with --semihost. Then the same for a
+program with two code banks (banked.s, banked.ld), which calls into them
+through ld's bank stubs; and the references into banks that ld must
+refuse.
 
     python3 tests/link/test_link.py [--tools DIR] [--misterocket DIR]
 
@@ -20,6 +23,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 WORKSPACE = os.path.dirname(REPO)
 LIB = os.path.join(REPO, "sdk-glue", "libmisterocket")
 SCRIPT = os.path.join(REPO, "bsp", "misterocket", "misterocket.ld")
+BANKED = os.path.join(HERE, "banked.ld")
 
 failures = []
 passed = 0
@@ -69,6 +73,70 @@ def build_library(t, work):
     return lib, os.path.join(work, "entry.o")
 
 
+def symbols(t, elf):
+    rc, out, _ = run([t["nm"], elf])
+    syms = {}
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 3:
+            syms[f[2]] = int(f[0], 16)
+    return syms
+
+
+def link_and_run(t, emu, work, name, script, objs, frames):
+    """Assemble tests/link/NAME.s, link it, run it; the symbols, mremu's
+    output and its exit code (None if a step failed)."""
+    prog = os.path.join(work, name)
+    rc, _, err = run([t["as"], "-I", LIB, "-o", prog + ".o", os.path.join(HERE, name + ".s")])
+    check(rc == 0, "%s.s assembles: %s" % (name, err))
+    rc, _, err = run([t["ld"], "-T", script, "-o", prog + ".elf", objs[0], prog + ".o"] + objs[1:])
+    check(rc == 0, "ld links %s: %s" % (name, err))
+    rc2, _, err = run([t["objcopy"], "-O", "binary", prog + ".elf", prog + ".R88"])
+    check(rc2 == 0, "objcopy makes %s.R88: %s" % (name, err))
+    if rc or rc2:
+        return None
+    rc, out, _ = run([emu, "--headless", "--no-save", "--semihost", "--frames", str(frames),
+                      prog + ".R88"])
+    return symbols(t, prog + ".elf"), open(prog + ".R88", "rb").read(), out, rc
+
+
+# References into banks that ld must refuse, and the message each gets
+BANK_ERRORS = [
+    ("a relative call from one bank into another",
+     "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\tjsrr f9\n\trts\n"
+     "\t.section .text.bank9.f,\"ax\"\n\t.type f9, @function\nf9:\trts\n",
+     "f9 is in the code bank .bank9, so it can only be reached by a relative branch from that bank"),
+    ("a relative branch from a bank out of it",
+     "\t.section .text.main,\"ax\"\nmain:\trts\n"
+     "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\tjmpr main\n",
+     "a relative branch in the code bank .bank8 can't reach .text.main+0, outside it"),
+    ("data in a bank, addressed from outside it",
+     "\t.section .text.main,\"ax\"\nmain:\tlda table8\n\trts\n"
+     "\t.section .text.bank8.t,\"ax\"\ntable8:\t.byte 1\n",
+     ".text.bank8.t+0 is in the code bank .bank8, so it can only be addressed (except as a function) from that bank"),
+]
+
+
+def bank_errors(t, work):
+    no_select = os.path.join(work, "no_select.ld")
+    with open(no_select, "w") as f:
+        f.write("".join(l for l in open(BANKED) if not l.startswith("__bank_select")))
+    cases = BANK_ERRORS + [
+        ("a call into a bank when the script defines no __bank_select",
+         "\t.section .text.main,\"ax\"\nmain:\tjsr f8\n\trts\n"
+         "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\trts\n",
+         "calls into code banks need __bank_select and __bank_select_width")]
+    for i, (what, src, msg) in enumerate(cases):
+        base = os.path.join(work, "err%d" % i)
+        with open(base + ".s", "w") as f:
+            f.write(src)
+        rc, _, err = run([t["as"], "-o", base + ".o", base + ".s"])
+        check(rc == 0, "error case %d assembles: %s" % (i, err))
+        script = no_select if "__bank_select" in what else BANKED
+        rc, _, err = run([t["ld"], "-T", script, "-o", base + ".elf", base + ".o"])
+        check(rc != 0 and msg in err, "ld refuses %s (got %r)" % (what, err))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tools", default=os.path.join(WORKSPACE, "r88-build", "binutils"))
@@ -82,32 +150,30 @@ def main():
     work = tempfile.mkdtemp(prefix="r88link-")
     lib, entry = build_library(t, work)
 
-    prog = os.path.join(work, "sdk_semihost")
-    rc, _, err = run([t["as"], "-I", LIB, "-o", prog + ".o", os.path.join(HERE, "sdk_semihost.s")])
-    check(rc == 0, "the test program assembles: " + err)
-    rc, _, err = run([t["ld"], "-T", SCRIPT, "-o", prog + ".elf", entry, prog + ".o", lib])
-    check(rc == 0, "ld links it against libmisterocket.a: " + err)
-    rc, _, err = run([t["objcopy"], "-O", "binary", prog + ".elf", prog + ".R88"])
-    check(rc == 0, "objcopy makes a .R88 file: " + err)
-    if rc:
+    r = link_and_run(t, emu, work, "sdk_semihost", SCRIPT, [entry, lib], 120)
+    if r is None:
         return finish()
-
-    image = open(prog + ".R88", "rb").read()
-    rc, out, _ = run([t["nm"], prog + ".elf"])
-    syms = {}
-    for line in out.splitlines():
-        f = line.split()
-        if len(f) == 3:
-            syms[f[2]] = int(f[0], 16)
+    syms, image, out, rc = r
     start = syms.get("_sdk_start")
     check(image[:3] == bytes([0x45, start & 0xFF, start >> 8]) if start is not None else False,
           "the .R88 file starts with the jump to _sdk_start at $0000")
     check("mul16" in syms and "div16" in syms and "text_print" not in syms,
           "ld takes only the library members the program uses")
-
-    rc, out, err = run([emu, "--headless", "--no-save", "--semihost", "--frames", "120", prog + ".R88"])
     check(out == "ok\n", "the program prints ok on mremu (got %r)" % out)
     check(rc == 0, "it exits with code 0 (got %d)" % rc)
+
+    r = link_and_run(t, emu, work, "banked", BANKED, [entry, lib], 6000)
+    if r is not None:
+        syms, image, out, rc = r
+        stubs = sorted(n[len("__bank_stub_"):] for n in syms if n.startswith("__bank_stub_"))
+        check(stubs == ["b8_count", "b8_mix", "b8_outer", "b9_double", "b9_inc_a"],
+              "ld makes a stub for each banked function called or addressed from outside "
+              "its bank, and none for b8_inc_bc (got %r)" % stubs)
+        check(len(image) == 0x12000 + 5 and image[0x10000:0x10002] == bytes([0x84, 0x01]),
+              "the banks are at their SDRAM addresses in the .R88 file")
+        check(out == "ok\n", "the banked program prints ok on mremu (got %r)" % out)
+        check(rc == 0, "it exits with code 0 (got %d; see banked.s)" % rc)
+    bank_errors(t, work)
     return finish()
 
 

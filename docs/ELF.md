@@ -44,6 +44,8 @@ Words and 32-bit fields are little-endian. Fields need no alignment.
 
 **PAGE.** `PAGE(x)` is (LMA(x) − `__bank_page_base`) >> `__bank_page_shift`. The two are absolute symbols that the board's linker script defines (MiSTeRocket 0 and 13; the Rocket88 Computer `$8000` and 14). ld's default script (used when no `-T` script is given) defines MiSTeRocket's values. ld looks the two up by name, so they must be plain assignments, not `PROVIDE`.
 
+**Bank errors.** ld refuses a reference into a bank from outside it unless it can send it through a stub: that is, a `R_R88_PCREL8` into or out of a bank, and a `R_R88_8`, `16`, `LO8` or `HI8` against anything in a bank but a function (`STT_FUNC`). gas keeps relocations against functions on the function's symbol, rather than its section's, so that ld can tell.
+
 Numbers 11–127 are reserved for later relocations (relaxation markers, label differences for relaxation, TLS will never be needed). 128–255 are free for experiments in a fork and never appear in a released object.
 
 ## Sections
@@ -52,15 +54,28 @@ The usual `.text`, `.rodata`, `.data`, `.bss`, `.init_array`, `.fini_array` and 
 | Section | Use |
 |---|---|
 | `.text.<fn>` | One per function (`-ffunction-sections` is the compilers' default), so the bank packer can place each one |
-| `.bank_stubs` | The stubs ld makes for calls into banks. Main code bank. |
+| `.bank_stubs` | The stubs ld makes for calls into banks (below). The board's script places this input section in the main code bank; ld creates it. |
 | `.bank<P>` | Output section for code bank *P* (VMA = the code window, LMA = *P* × page size) |
 | `.far.rodata`, `.far.data` | Far data (DESIGN.md 7.3) |
 | `.vectors` | ROM platforms: the vectors at `$FFFA` |
 | `.r88.callgraph` | Notes for the bank packer and the static frame overlay (format to be defined with them) |
+
+## Bank stubs
+A banked function called (`R_R88_CALL16`) from outside its output section, or addressed (`R_R88_16`, `LO8`, `HI8`) from anywhere, gets one stub. `.bank_stubs` is the shared code, then the stubs in the order ld found them:
+
+| Offset | Size | Contents |
+|---|---|---|
+| 0 | 49 | `__r88_bank_save`: saves the page, maps the stub's page, returns past it |
+| 49 | 31 | `__r88_bank_ret`: restores the page, returns to the caller with `RTI` |
+| 80 + 15*n* | 15 | Stub *n*: `php` ×4, `jsr __r88_bank_save`, `.2byte` page, `jsr` function, `jmp __r88_bank_ret` |
+
+The four `php` reserve stack bytes, which hold the old page and then become an `RTI` frame. That keeps all state on the stack, and returns the function's A, B, C and flags exactly, with DD, EE and R0–R15 untouched. With a 1-byte `__bank_select`, the unused high-byte instructions are `nop`s, so the sizes are the same. The stub's page is PAGE(function), as for `R_R88_PAGE16`.
 
 ## Symbols
 | Symbol | Meaning |
 |---|---|
 | `__r0` … `__r15` | The pseudo-registers (DESIGN.md 6.2), absolute, from the board's linker script |
 | `__bank_page_base`, `__bank_page_shift` | The PAGE parameters above |
+| `__bank_select`, `__bank_select_width` | The register that maps a page into the code window, and its width in bytes, 1 or 2: MiSTeRocket `$FE0A` (`MMU_SLOT5`) and 2, the Rocket88 Computer `$FE48` (`BANK`) and 1. Plain assignments in the board's script; needed only if there are stubs. |
+| `__r88_bank_save`, `__r88_bank_ret`, `__bank_stub_<fn>` | Local function symbols ld gives the parts of `.bank_stubs`, for disassembly and debuggers (`<fn>.<n>` if two banked functions share a name) |
 | `_start` | The entry point |

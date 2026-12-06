@@ -18,6 +18,10 @@ ENTRY(_start)
 __bank_page_base = 0;
 __bank_page_shift = 13;
 
+/* Bank stubs map pages into the code window, slot 5 */
+__bank_select = 0xFE0A;		/* MMU_SLOT5 */
+__bank_select_width = 2;
+
 MEMORY
 {
   image (rwx) : ORIGIN = 0x0000, LENGTH = 0xE000
@@ -30,6 +34,7 @@ SECTIONS
   {
     _start = .;
     KEEP (*(.text.entry))	/* the jump at $0000 */
+    *(.bank_stubs)		/* empty without banks */
     *(.text .text.*)
   } > image
 
