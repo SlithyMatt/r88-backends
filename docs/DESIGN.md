@@ -1,0 +1,481 @@
+# Rocket88 Compiler Backends: Preliminary Design and Integration Plan
+
+Status: **draft for discussion**. Anything marked *Proposed* can change until the ABI is frozen at milestone M2. Settled decisions are listed under [Decisions](#decisions).
+
+This repository is the home for C/C++ toolchain support for the [ROCKET88](https://github.com/SlithyMatt/rocket88) 8-bit CPU. The goal is a GCC port and a Clang/LLVM port that share an object file format, a calling convention, a runtime library and a test setup, so code built with either compiler links with the other. Code built with either compiler also links with the hand-written assembly of the [MiSTeRocket](https://github.com/SlithyMatt/misterocket) SDK.
+
+## Decisions
+| Date | Decision |
+|---|---|
+| 2026-12-06 | Plain `char` is **unsigned**. |
+| 2026-12-06 | `double` is **64-bit** IEEE. `float` is 32-bit and is the type **recommended for most programs** (section 6.1). |
+| 2026-12-06 | **MiSTeRocket is the primary platform.** It has no boot ROM. A program is a bare-metal image that runs from `$0000` (MiSTeRocket) or from the reset vector (other systems). |
+| 2026-12-06 | There is **one ISA** for now. Later versions may add instructions at opcodes that are currently NOPs, so the toolchain reserves a way to enable them (section 6.6). |
+| 2026-12-06 | **Banked memory is supported from the start**, for MiSTeRocket (section 7). |
+| 2026-12-06 | The compiler ABI **adopts the MiSTeRocket SDK calling convention** (section 6.3), so C and the SDK can call each other directly. |
+| 2026-12-06 | The **SDK is converted to GNU assembler syntax** by a script, as libmisterocket (section 11.4). r88asm stays as it is. |
+| 2026-12-06 | SDK routines that report in the **carry flag get C wrappers** that return a `bool` (section 6.3). |
+| 2026-12-06 | Test builds use the unused **"Reserved / debug" I/O range `$FEF0-$FEFF`** for semihosting (section 12.1). |
+| 2026-12-06 | The SDK's `rand` is renamed **`sdk_rand`** (in the misterocket repo), so it doesn't clash with the C library's `rand`. |
+| 2026-12-06 | Bank windows follow the MiSTeRocket docs (section 7.1). **Banking is automatic from the start**: small programs just use the default banks (the reset mapping), and larger ones are packed into banks at link time (section 7.2). |
+
+## Contents
+1. [Target summary: what the ISA gives a compiler](#1-target-summary-what-the-isa-gives-a-compiler)
+2. [Target platforms](#2-target-platforms)
+3. [Toolchain architecture](#3-toolchain-architecture)
+4. [Object format: ELF for Rocket88](#4-object-format-elf-for-rocket88)
+5. [Assembly syntax](#5-assembly-syntax)
+6. [C data model and ABI](#6-c-data-model-and-abi)
+7. [Banked memory](#7-banked-memory)
+8. [Code generation strategy](#8-code-generation-strategy)
+9. [LLVM/Clang backend](#9-llvmclang-backend)
+10. [GCC backend](#10-gcc-backend)
+11. [Runtime, C library and startup](#11-runtime-c-library-and-startup)
+12. [Simulator and testing](#12-simulator-and-testing)
+13. [Repository layout and upstream strategy](#13-repository-layout-and-upstream-strategy)
+14. [Integration plan and milestones](#14-integration-plan-and-milestones)
+15. [Risks and open questions](#15-risks-and-open-questions)
+
+---
+
+## 1. Target summary: what the ISA gives a compiler
+
+The facts below come from the `rocket88` README and `doc/*.md`. They drive most of the decisions in this document.
+
+**Registers**
+| Register | Width | Use for a compiler |
+|---|---|---|
+| A | 8 | Accumulator. The only destination of ADD/SUB/AND/OR/XOR/NEG, and the only register that LDA/STA `(DD)` can use. |
+| B, C | 8 | General purpose. They make up BC. INC/DEC/INV/shifts work on them directly, and they can be compared (CPB/CPC). |
+| BC | 16 | The only general pointer register. Indirect `(BC)` costs the same as a register operand (2 cycles). |
+| DD, EE | 16 | Shadow pairs. Only EXD/EXE (swap with BC), INC/DEC, and for DD, `LDA (DD)`/`STA (DD)`. |
+| SP | 16 | Full 64 KB hardware stack, growing down. The only way to read it is `LBCS` (BC := SP), and `LDS` writes it. |
+| P | 8 | Flags S, Z, C, I, D, K. **No overflow (V) flag.** |
+
+**Addressing**: zero (the operand is the constant 0, encoded in the opcode), register, immediate, absolute (16-bit), `(BC)` indirect, `(DD)` for A only, and push/pull. There is **no indexed addressing and no SP-relative addressing**. There is **no zero page**: an absolute access costs 4 cycles wherever it is.
+
+**Arithmetic**: only 8-bit ADD/ADC/SUB/SBC and logic ops into A. Shifts and rotates move 1 bit at a time. There is no multiply or divide. The only 16-bit operations are INC/DEC of BC/DD/EE (which set Z only) and the swaps.
+
+**Flags quirks the backend must model exactly**
+- SUB/SBC set C on a **borrow**. CPA/CPB/CPC set C on **no borrow** (A ≥ operand). These are opposite senses.
+- With no V flag, signed `<`/`>` cannot be read from flags after one compare (S is only bit 7 of the difference). Signed comparisons need bias-by-`$80` or a sequence that works out overflow.
+- Loads (LDA/LDB/LDC, PLx) set S and Z. Stores and pushes don't touch flags. EXD/EXE set Z from the new BC.
+- When D is set, ADD/ADC/SUB/SBC do BCD arithmetic. Compiled code assumes **D = 0**, and the ABI requires it at every call boundary.
+
+**Control flow**
+- Unconditional: `JMPR rel8`, `JMP NN`, `JMP (BC)`.
+- Conditional **relative** branches exist only for *not zero* (JPNZ), *plus* (JMPP), *no carry* (JPNC). The opposite conditions (JMPZ, JMPN, JMPC) exist only as **absolute** or `(BC)`. Branch selection and relaxation must take this asymmetry into account.
+- `JMP (BC)` and `JSR (BC)` **read the target from memory at BC**; they don't jump to BC itself. An indirect call loads BC with the address of a variable holding the function pointer.
+- Conditional calls (JSRZ/JSNZ/...) exist and can be used as an optimization.
+- JSR pushes the return address high byte first, so it lands little-endian on the stack. IRQ/NMI/BRK push PC, P, A, B, C. RTI restores them. **DD and EE are not saved by hardware.**
+
+**Cost model (cycles = 2 clock steps)**: register, immediate and `(BC)`/`(DD)` operations take 2 cycles; absolute takes 4; push/pull takes 3; JSR takes 5 (abs) or 4 (rel); RTS takes 2; a relative branch takes 2. Short and indirect forms are cheap, and absolute memory is twice as expensive. This favors keeping pointers in BC/DD and values in A/B/C.
+
+---
+
+## 2. Target platforms
+
+The CPU-specific parts (codegen, ABI, ELF) are shared. Each platform adds a linker script, startup code, headers, and the parameters of its banking hardware (section 7).
+
+### 2.1 MiSTeRocket (primary)
+Source: `misterocket/docs/IO.md` and `docs/ARCHITECTURE.md`.
+- **Program format**: a raw `.R88` binary with no header. Byte *n* of the file is loaded at **physical SDRAM address *n*** (up to 32 MB). The CPU starts at **`$0000`**; the hardware answers the reset-vector fetch. The program sets SP itself and writes its own IRQ/NMI vectors to `$FFFA-$FFFD` (ordinary RAM in slot 7).
+- **SDRAM not covered by the file is not cleared.** The OSD **Reset** restarts at `$0000` *without reloading the file*, so initialized data the program changed stays changed.
+- **MMU**: the 64 KB CPU space is eight 8 KB slots. Slot *n* shows the page in the 16-bit register `MMU_SLOTn` at `$FE00 + 2n`. Pages `$0000-$0FFF` are SDRAM (page × `$2000` = physical address). Pages `$8000+` are VRAM, Save RAM, VDP tables and the disk buffer. At reset, slots 0–7 show pages 0–7, so the first 64 KB of the file appears flat. The I/O page `$FE00-$FEFF` always sits on top of slot 7.
+- **SDK memory map**, which the default C layout follows so C and SDK code can be mixed: program `$0000-$DFFF`, RAM `$E000-$FDFF` (variables up, stack down from `$FE00`), pseudo-registers R0–R15 at `$FF00-$FF1F`, SDK workspace `$FF20-$FFF9`, vectors `$FFFA`. The SDK borrows **slot 6** as a temporary window and always restores its page.
+
+### 2.2 Rocket88 Computer (Cyclone IV board)
+64 KB flat RAM, plus a 16 KB bank window at `$8000-$BFFF` selected by `BANK` (`$FE48`), with boot RAM and vectors at the top. It gets its own linker script and startup code. Its banking fits the same model as section 7 (one window, 16 KB pages, an 8-bit page register).
+
+### 2.3 Generic ROM / bare system
+A linker script that places code in ROM with a `.vectors` section at `$FFFA`, for custom boards and the Verilog testbench. Execution starts at the reset vector.
+
+---
+
+## 3. Toolchain architecture
+
+Both GCC and Clang need an assembler, a linker and binary utilities that understand relocatable objects. The existing `r88asm` writes flat images (bin/hex/mem). It has no sections, no relocations and no separate compilation, so it cannot be the back end of a C toolchain without major changes.
+
+**Decision (proposed): port GNU binutils first, and make the ELF definition shared between all tools.**
+
+```
+           C/C++ source
+         ┌──────┴──────┐
+     r88-elf-gcc     clang --target=r88
+         │                 │
+    cc1 → .s          LLVM MC ──────────────┐ (integrated assembler)
+         │                 │ (or -fno-integrated-as)
+         └──► r88-elf-as ◄─┘                │
+                 │  ELF32 .o  ◄─────────────┘
+                 ▼
+     r88-elf-ld (GNU ld)  [ld.lld later, optional]
+                 │  ELF executable (VMA = CPU address, LMA = physical/file address)
+                 ▼
+  r88-elf-objcopy -O binary → game.R88   (file offset = LMA = SDRAM address)
+                  -O ihex | verilog      (ROMs, FPGA .mem images)
+```
+
+- **binutils** (gas, ld, objdump, objcopy, readelf, nm, size) is needed for GCC anyway, and both compilers can use it.
+- **LLVM** gets its own MC layer (an integrated assembler and disassembler) that writes *the same* ELF relocations. Clang links with GNU ld at first. An LLD port is optional and comes later.
+- **`.R88` files need no new tool.** `objcopy -O binary` writes from the lowest load address (LMA) with file offset = LMA − lowest. The MiSTeRocket linker script puts `_start` at LMA 0, so file offset = SDRAM address exactly, banks included (section 7).
+- **r88asm stays** as the hobbyist and ROM assembler. The instruction syntax of gas is kept identical to r88asm (section 5), so hand-written routines move between the two with only directive changes. The MiSTeRocket SDK is written for r88asm, and section 11.4 covers how C programs use it.
+
+---
+
+## 4. Object format: ELF for Rocket88
+
+*Proposed*, to be written out in full as `docs/ELF.md`.
+
+- ELFCLASS32, ELFDATA2LSB, `e_machine = EM_R88` (provisional value; check it against the gABI registry before freezing).
+- **Addresses**: a section's VMA is the address the CPU sees. Its LMA is the **physical address in the load image** (the SDRAM address on MiSTeRocket). They differ for banked code (section 7). ELF32 addresses are 32 bits wide, so far data can have VMA = LMA above `$FFFF`.
+- `e_flags`: bits 0–7 hold the **ISA extension set** the object needs (all zero for the base ISA; section 6.6). The linker ORs them together, and a loader or emulator can refuse an image that needs extensions the CPU doesn't have.
+- Sections: `.text`, `.rodata`, `.data`, `.bss`, `.text.bank<P>`/`.rodata.bank<P>` (banked, section 7), `.far.rodata`/`.far.data` (far data, section 7), `.vectors` (ROM platforms only), `.init_array`/`.fini_array`, `.r88.callgraph` (section 8.3).
+
+**Relocations (first set)**
+
+| Name | Size | Calculation | Used by |
+|---|---|---|---|
+| `R_R88_NONE` | – | – | |
+| `R_R88_8` | 8 | S + A (must fit in 8 bits) | `.byte sym` |
+| `R_R88_16` | 16 | S + A (must fit in 16 bits); the bank stub's address if S is a banked function | absolute data operands (`LDA NN`), `.word` |
+| `R_R88_CALL16` | 16 | S + A, or the bank stub's address if S is in a bank other than P's | `JSR NN`, `JMP NN` and their conditional forms |
+| `R_R88_LO8` | 8 | (S′ + A) & 0xFF, S′ as for `R_R88_16` | `lda #lo(sym)` |
+| `R_R88_HI8` | 8 | ((S′ + A) >> 8) & 0xFF | `ldb #hi(sym)` |
+| `R_R88_PCREL8` | 8 | S + A − (P + 1), must fit −128…127; an error if S and P are in different banks | `JMPR`, `JPNZ`, `JSRR`, … |
+| `R_R88_32` | 32 | S + A | DWARF, far pointers (section 7.3) |
+| `R_R88_PAGE16` | 16 | LMA(S + A) >> 13 | `.word page(sym)`: the MMU page that holds a symbol |
+| `R_R88_PAGE_LO8` | 8 | (LMA(S + A) >> 13) & 0xFF | `lda #lo(page(sym))` |
+| `R_R88_PAGE_HI8` | 8 | (LMA(S + A) >> 13) >> 8 | `lda #hi(page(sym))` |
+| `R_R88_RELAX` | – | marker | optional linker relaxation (JMP→JMPR, an absolute JMPZ → an inverted JPNZ skip) |
+
+PC-relative offsets are relative to the *next* instruction. Every relative instruction is 2 bytes with the offset last, so the offset byte is at P and the next instruction at P + 1.
+
+`LMA(x)` is the load address of x: the output section's LMA plus x's offset in it. The `PAGE` relocations use 8 KB MMU pages. The page size is a property of the platform, and the Rocket88 Computer's 16 KB window would use a `>> 14` variant (open question 1).
+
+---
+
+## 5. Assembly syntax
+
+- **Instructions and operands match r88asm exactly**: `lda #5`, `lda b`, `lda (bc)`, `sta (dd)`, `inc bc`, `jmpr label`, `jsr (bc)`, with zero-mode selection for `#0`.
+- **Directives are GNU style**: `.section`, `.globl`, `.type`, `.size`, `.byte`, `.word`, `.2byte`, `.4byte`, `.zero`, `.balign`, `.cfi_*`, `.file`/`.loc`. r88asm's `.org` (absolute placement) is replaced by sections plus the linker script.
+- **Byte and page selection**: `lo(expr)`, `hi(expr)` and `page(sym)`, which map to the relocations in section 4. r88asm's `sym.low`/`sym.high` don't fit gas, because `.` is a legal symbol character.
+- **Numbers**: accept `$FF` and `%1010` as well as `0xFF`, so existing code assembles.
+- The **LLVM AsmParser and gas parse the same syntax**, and the same golden test files run through both (section 12).
+
+---
+
+## 6. C data model and ABI
+
+To be frozen at M2 and written out in full as `docs/ABI.md`. Both compilers must follow it bit for bit.
+
+### 6.1 Types
+| Type | Size | Notes |
+|---|---|---|
+| `char` | 1 | **unsigned** (decided) |
+| `short`, `int` | 2 | |
+| `long` | 4 | |
+| `long long` | 8 | |
+| data pointers, function pointers, `size_t`, `ptrdiff_t` | 2 | `size_t` = `unsigned int` |
+| `__far` pointers | 4 | Section 7.3 |
+| `float` | 4 | IEEE 754 binary32, software |
+| `double`, `long double` | 8 | IEEE 754 binary64, software (decided) |
+
+- Little-endian. **All alignments are 1.** The bus is 8 bits wide and nothing is gained by padding.
+- `__R88__` and `__rocket88__` are predefined, plus a platform macro (`__MISTEROCKET__`, …) chosen by `-mboard=` (section 11).
+- **Use `float`.** 64-bit double keeps C conforming, but every double operation is a multi-byte software routine that is several times the size and cycles of the float version. The documentation and examples will use `float` and the `f` functions (`sinf`, `sqrtf`), and recommend `-Wdouble-promotion` to catch accidental promotion. GCC users can also use `-fsingle-precision-constant` (Clang has no equivalent, so write `1.0f`). A 32-bit-double mode (`-mdouble=32`, as AVR has) is possible later but is not planned, because it would need a second multilib.
+
+### 6.2 Register roles
+This adopts the MiSTeRocket SDK convention (`misterocket/sdk/README.md`, "Calling Convention").
+
+| Register | Role |
+|---|---|
+| A, B, C (BC), DD, EE | Arguments and results, caller-saved |
+| P (flags) | Caller-saved. D must be 0 at every call and return. |
+| R0–R7 (`__r0`…`__r7`) | Pseudo-registers: arguments, caller-saved |
+| R8–R15 (`__r8`…`__r15`) | Pseudo-registers: **callee-saved** |
+| SP | Callee-preserved |
+
+**Pseudo-registers** are sixteen 16-bit variables, low byte first, named by the global absolute symbols `__r0`…`__r15`. The linker script defines them, at `$FF00 + 2n` on MiSTeRocket, the same addresses as the SDK's R0–R15. Seven bytes of real registers are not enough for either register allocator, and these give both compilers 32 more bytes to allocate. This is the same idea as zero-page registers on the 6502, but there is no zero page here, so they cost the same anywhere (4 cycles, 3 bytes per access).
+
+### 6.3 Calling convention
+These are the SDK rules, extended for types and cases the SDK doesn't use.
+
+- **Places**, in order: **A** (8-bit arguments only), then **BC, DD, EE, R0, R1, … R7** (16 bits each).
+- **Each argument, left to right, takes the first free place that fits.** An 8-bit argument in a 16-bit place uses the low byte (C for BC). Examples from the SDK: `f(uint8_t n, void *p)` → n in A, p in BC; `f(void *p, void *q, uint8_t n)` → p in BC, q in DD, n in A; `f(uint8_t a, uint8_t b)` → a in A, b in C.
+- *Extension*: a **32-bit** argument takes the next **two** free 16-bit places, low word first. A **64-bit** argument takes four. An argument that doesn't fit in the places left goes on the stack, and so do all the arguments after it.
+- *Extension*: **structs and unions** of 1 or 2 bytes are passed like integers of that size. Larger ones are passed **by reference to a copy the caller makes**, and the pointer takes a 16-bit place.
+- *Extension*: **stack arguments** are pushed right to left, so the first one ends up at the lowest address, and **the caller pops them**. In **variadic** functions, the named arguments follow the rules above and the variadic arguments always go on the stack.
+- **Results**: 8-bit in A. 16-bit in BC. 32-bit in BC (bits 15–0) and DD (bits 31–16). *Extension*: 64-bit in BC, DD, EE, R0 (low to high). `float` is returned like a 32-bit integer and `double` like a 64-bit integer. Structs of 1–4 bytes are returned like integers. Larger structs are returned through a hidden pointer that the caller passes as an implicit first argument, so it takes BC.
+- **Carry as a failure result**: some SDK routines report failure in the carry flag, which C can't see. Each gets a **wrapper** in libmisterocket that calls it and returns the carry as a `bool` (true for success): `disk_read_ok`, `disk_write_ok`, `disk_wait_ok`, `save_check_ok`. The compilers need no special support. The wrappers are 4–7 bytes each and cost one extra `JSR` (section 11.4).
+
+### 6.4 Stack frames
+Two frame kinds share the ABI:
+
+1. **Dynamic frames (baseline, always correct).** Locals live on the hardware stack. Prologue: `lbcs` → subtract the frame size from BC → `lds bc`. To reach slot *k*, form BC = SP + *k* (`lbcs`, then an 8-bit add with carry into B), then use `(BC)`. Many accesses in a row reuse BC or DD with INC/DEC instead of forming the address again. This supports recursion and reentrancy.
+2. **Static frames (optimization, section 8.3).** Locals live at link-time-assigned addresses and are reached with absolute addressing or a constant BC. This is only valid for functions that are proven not recursive and not reentrant.
+
+There is no dedicated frame-pointer register. When one is needed (VLAs, `alloca`), it is kept in a callee-saved pseudo-register (R8–R15).
+
+### 6.5 Interrupts
+- **SDK dispatch (recommended on MiSTeRocket).** The SDK's IRQ and NMI dispatchers save DD, EE and R0–R7 (the CPU saves A, B, C and P), and call handlers as ordinary subroutines. So **a plain C function can be installed with `irq_set`/`nmi_start`** with no attribute.
+- **Raw vectors** (`__attribute__((interrupt))`): for programs that don't use the SDK, and for ROM platforms. The compiler saves DD, EE, every pseudo-register the handler uses, and, if the handler calls anything, R0–R7 as well. It clears D and ends with RTI.
+- **Interrupts and banking**: a handler may run while a bank window shows any page. Handlers that map a window or call banked code must save and restore that slot's page, as the SDK does (section 7.2).
+
+### 6.6 ISA versions and extensions
+- The baseline is `-mcpu=rocket88` (ISA v1, today's opcode table). Future instructions will use opcodes that are NOPs now, and each one becomes a **feature** (`-mr88-<ext>` in GCC, `+<ext>` in LLVM `-mattr`), recorded in `e_flags` (section 4).
+- So that old binaries keep working on extended CPUs, **the compilers and runtime emit only `$00` as NOP**, never the alternate NOP opcodes. The disassemblers show alternate NOPs as `.byte $xx  ; nop` so any that appear stand out.
+- Opcode tables in both backends are generated from one shared description in this repo (`isa/opcodes.tsv`, made from the `rocket88` docs), so a new instruction is added in one place.
+
+---
+
+## 7. Banked memory
+
+The aim is to support MiSTeRocket programs larger than 64 KB from the first release: code, constant data and assets in SDRAM beyond the flat first 64 KB. The model is general (windows, pages, page registers), and the platform supplies the parameters.
+
+### 7.1 Memory layout (MiSTeRocket)
+The windows follow the MiSTeRocket docs. Slot 6 is the SDK's window (`SDK_WINDOW_SLOT`): SDK routines map other pages there for a moment and put the page back. Slot 7 holds the workspace and vectors and is never remapped. The far-data helpers (section 7.3) use slot 6 the same way. The code window is slot 5. The MiSTeRocket docs say only that slots 0–6 are the program's to remap, so the code window is this design's choice.
+
+| CPU range | Slot | Small program (default banks) | Large program (banked) |
+|---|---|---|---|
+| `$0000-$9FFF` | 0–4 | Program image: code, rodata, data | Fixed code, rodata, data, interrupt handlers, bank stubs |
+| `$A000-$BFFF` | 5 | Program image | **Code window**: one code bank at a time |
+| `$C000-$DFFF` | 6 | **SDK window**: nothing of the program's | Same, also the far-data window |
+| `$E000-$FDFF` | 7 | `.bss`, heap, stack (top `$FE00`) | Same |
+| `$FF00-$FF1F` | 7 | `__r0`…`__r15` (the SDK's R0–R15) | Same |
+| `$FF20-$FFF9` | 7 | SDK workspace (reserved even without the SDK) | Same |
+
+Nothing of the program's is placed in slot 6. An SDK routine that opens its window there would hide it, so code there would vanish while that routine runs, and so would data passed to it by pointer. The compiler can't tell what a pointer points to, so the linker keeps slot 6 empty, and a flat program can be 48 KB. The SDK's own docs allow a hand-written program to use slot 6 when it takes care. A linker-script option can allow the same for C programs.
+
+### 7.2 Banked code: automatic from the start
+The compilers don't need to know about banks. Banking happens at link time:
+
+- **Small programs just use the default banks.** If the program fits in `$0000-$BFFF`, the linker maps it flat, the way the core leaves the MMU at reset. That means no stubs and no runtime cost, and nothing changes for the programmer.
+- **Larger programs are packed automatically.** Every function is in its own section (`-ffunction-sections` is the default for this target). When the program doesn't fit, the driver runs the **bank packer** (`r88-bank`) between compiling and linking. It reads the objects' sections and relocations and builds the call graph. It keeps fixed what must be fixed, and packs the remaining functions into 8 KB banks.
+  - **Kept fixed:** crt0, interrupt handlers and everything they call, the runtime library, the bank stubs, and all data. Data stays fixed in v1, because a pointer to banked data would go stale when another bank is mapped.
+  - **Packing order:** callers are grouped with their callees, heaviest call edges first, so that few calls cross banks.
+  - **Output:** a linker-script fragment assigning each section to an output section `.bank<P>`, which ld then uses.
+- **Banks**: bank *P* is physical page *P* (8 KB), with *P* ≥ 8, after the flat image. Its output section has **VMA = the code window** (`$A000`) and **LMA = P × `$2000`**, so `objcopy -O binary` puts it at its offset in the `.R88` file.
+- **Calls across banks go through stubs the linker makes**, like the long-branch veneers other ports generate. The compiler emits a plain `JSR` with `R_R88_CALL16`. When the target is in a bank and the call site is not in that same bank, ld redirects the call to a stub in fixed memory (`.bank_stubs`), one stub per banked function that needs one.
+  - **What a stub does:** it saves the code window's page, maps `page(callee)`, calls the function, restores the page and returns.
+  - **What it preserves:** every argument and result register (A, BC, DD, EE, R0–R7) and the flags (the carry carries SDK results), so the calling convention is unchanged.
+  - **Interrupts:** it masks IRQs (`php`/`sei` … `plp`) only around the MMU write.
+- **Function pointers** to banked functions get the stub's address (`R_R88_16`/`LO8`/`HI8` against a banked function always resolve to its stub), so all function pointers stay 16-bit, work with `JSR (BC)`, and work from any bank.
+- **Overrides**: `__attribute__((fixed))` keeps a function in fixed memory (for hot loops), and `__attribute__((bank(P)))` pins one to a bank. Both only label the section, and the packer obeys them.
+- **The linker checks what it can't fix**: a relative branch or call (`R_R88_PCREL8`) from one bank to another is an error that names both functions. The compilers only emit relative branches within a function.
+- **NMI handlers** cannot mask interrupts, so the packer keeps everything an NMI handler calls fixed.
+
+### 7.3 Far data
+- **`__far` qualifier** (a GCC named address space, and a Clang `address_space(1)` with a `__far` macro): a 32-bit pointer holding a **linear address = page × `$2000` + offset**. For SDRAM, that is the physical address. Pages `$8000+` (VRAM, Save RAM, …) get linear addresses ≥ `$1000_0000`, so a far pointer can reach anything the MMU can map, and ordinary pointer arithmetic crosses page boundaries correctly.
+- **Far objects** (`__far const uint8_t level1[] = {…}`) go in `.far.rodata`/`.far.data`, with **VMA = LMA = their linear address** above the first 64 KB. A far pointer to one is a plain `R_R88_32`, so no special relocation is needed. The CPU never touches these sections at their VMA.
+- **Access** goes through runtime helpers (`__far_read8/16/32`, `__far_write8/16/32`) that map the page into the data window, access it, and restore the window's previous page, so they are safe in interrupts and nest with SDK routines. Loops over far data get a cheaper form later: map once, walk a near pointer within the page, remap at page crossings.
+- **Bulk copies** (`memcpy_far`, `memset_far`) use MiSTeRocket DMA through the same mechanism as the SDK's `phys_copy`.
+
+### 7.4 Rocket88 Computer
+Same model with a 16 KB code-and-data window at `$8000`, an 8-bit page register at `$FE48`, and `>> 14` page relocations. Only one window exists there, so a far-data access from banked code has to map the code back before it returns. That platform gets far data only in v1, and banked code later.
+
+---
+
+## 8. Code generation strategy
+
+### 8.1 Lowering principles
+- **Legal type is i8 only.** i16, i32 and i64 are split into bytes. Pointers are i16 but can only be *used* through BC (or DD for A loads and stores), so pointer values are materialized into BC late, just before use.
+- **Two register classes are central**: `Acc` = {A}, which every ALU result must pass through, and `Ptr` = {BC} (plus DD for some uses). B and C are 8-bit registers that overlap Ptr, which constrains allocation: a pointer in BC means B and C are not free.
+- **Flags are a real register (P)**. With no V flag, signed compares become sequences (XOR both sides with `$80` and compare unsigned, or a subtract plus a sign fix-up). The backend tracks the inverted carry senses of SUB and CP*. Because `char` is unsigned, most byte compares are cheap unsigned ones.
+- **Branches**: choose the condition polarity that has a relative form (NZ, P, NC). Otherwise emit the absolute form, or invert it and skip over a `JMP`. Branch relaxation runs after layout.
+- **Multiply, divide, modulo, variable shifts, and 16/32-bit compares beyond simple cases** become runtime library calls (section 11) with libgcc-compatible names (`__mulhi3`, `__udivhi3`, …). Constant shifts are unrolled.
+- **Peepholes**: `lda #0` → `ldaz` (the assembler already does this), flags reused from loads (loads set S/Z), the `INC (BC)` read-modify-write, conditional JSR, and `JPNZ` loops on `DEC B`.
+
+### 8.2 Example lowering
+`*p += x;` with `p` (an `unsigned char *`) in BC and `x` in A:
+```
+    add (bc)     ; A = x + *p        2 cycles
+    sta (bc)     ;                    2 cycles
+```
+The same code with `p` spilled to a pseudo-register shows why argument and pointer placement matters:
+```
+    ldb __r4+1   ; 4
+    ldc __r4     ; 4
+    add (bc)     ; 2
+    sta (bc)     ; 2
+```
+
+### 8.3 Static frame overlay (later phase, both compilers)
+SP-relative access costs about 8–12 cycles of address formation, so static frames are the biggest performance lever. They need whole-program knowledge:
+
+- **LLVM**: do it in the backend under LTO, as llvm-mos does. The call graph is visible, and recursion and interrupt-reachability can be checked.
+- **Toolchain-neutral alternative (preferred for GCC)**: each object records per-function frame size and direct callees in `.r88.callgraph`. The linker, or a pre-link step in the driver, builds the call graph, rejects cycles and functions reachable from both main and an interrupt, and assigns overlapping frame addresses (`__frame_<fn>`). Functions whose address is taken get unique frames. Functions in a recursive cycle must use dynamic frames (`__attribute__((reentrant))`, or `-mno-static-frames` for the whole program).
+- Static frames live in fixed RAM (`$E000-$FDFF` on MiSTeRocket), never in a bank window.
+
+---
+
+## 9. LLVM/Clang backend
+
+- **Target name and triple**: `r88`, triple `r88-unknown-none-elf` (with a `rocket88` alias). Start as an *experimental target* (`LLVM_EXPERIMENTAL_TARGETS_TO_BUILD=R88`).
+- **Instruction selection: GlobalISel.** With i8 the only legal integer type and 16-bit pointers that cannot live in a general register class, SelectionDAG legalization fights the target. llvm-mos showed GlobalISel works for a similar ISA, and its legalizer can split wide operations into byte chains with explicit carries.
+- **Components, in build order**:
+  1. `R88RegisterInfo.td` (A, B, C, BC, DD, EE, SP, P, and `R0…R15` as physical registers mapped to memory and expanded after register allocation), `R88InstrInfo.td` (encodings generated from `isa/opcodes.tsv`), and features for ISA extensions.
+  2. MC layer: `R88MCCodeEmitter`, `R88AsmBackend` (fixups → the relocations in section 4, including `PAGE`, with relaxation), `R88ELFObjectWriter`, `R88AsmParser`, `R88Disassembler`, `R88InstPrinter`. This gives `llvm-mc` and `llvm-objdump` that agree with gas.
+  3. CodeGen: CallLowering (section 6.3), Legalizer, RegBankSelect (trivial), InstructionSelector, a frame-lowering pass for both frame kinds, branch relaxation, and pseudo expansion for pseudo-register accesses.
+  4. Banking: lowering for `address_space(1)` loads and stores to `__far_*` calls, `R_R88_CALL16` on calls, and the `fixed`/`bank` attributes as section names. Stubs and placement are the linker's job (section 7.2).
+  5. Clang: `clang/lib/Basic/Targets/R88.{h,cpp}` (data layout `e-m:e-p:16:8-p1:32:8-i16:8-i32:8-i64:8-f32:8-f64:8-a:8-n8-S8`, unsigned `char`, the type sizes from section 6.1, predefined macros, the `__far` keyword) and a `BareMetal`-based driver toolchain with `-mboard=` that finds crt0, the linker script, picolibc and the runtime in a sysroot.
+- **Linker**: drive GNU `r88-elf-ld` through `-fuse-ld=` or the toolchain default. LLD support is an optional later milestone.
+- **Reference work to study**: llvm-mos (6502, the closest model, with zero-page imaginary registers and static stacks), the in-tree AVR target (address spaces for flash, 16-bit pointers) and MSP430.
+
+## 10. GCC backend
+
+- **Target**: `r88-*-elf`, configured as `--target=r88-elf`, giving `r88-elf-gcc` and so on. Machine files are `gcc/config/r88/{r88.h, r88.cc, r88.md, r88-protos.h, constraints.md, predicates.md, r88.opt, t-r88}`. `char` is unsigned by default (`DEFAULT_SIGNED_CHAR 0`).
+- **Hard registers**: A, B, C, DD, EE, SP, P (the condition-code register; GCC has had no `cc0` since GCC 12, so flags are an explicit CC register with CC modes for the inverted carry senses), and R0–R15 as hard registers backed by memory, the technique of the unofficial gcc-6502 port. Also a fake frame pointer and a fake argument pointer that are always eliminated.
+- **Register classes**: `A_REG`, `B_REG`, `C_REG`, `BC_REGS` (Pmode-capable), `DD_REGS`, `EE_REGS`, `PSEUDO_REGS`, and unions. `HImode` is allowed in BC, DD, EE and each pseudo-register. The only `MODE_BASE_REG_CLASS` is BC, with DD allowed for QImode loads and stores from A.
+- **Register allocation**: use **LRA** (reload is deprecated). Expect most effort here. Tiny classes cause spill failures, so define good `TARGET_SECONDARY_RELOAD`/`TARGET_SPILL_CLASS` hooks (spill to pseudo-registers before memory) and use `define_insn_and_split` for HImode and SImode patterns that split after reload into byte operations.
+- **Banking**: `__far` as a named address space (`TARGET_ADDR_SPACE_*` hooks, as AVR's `__memx`), and the `fixed`/`bank(P)` attributes through `TARGET_ASM_SELECT_SECTION`. Stubs and placement are the linker's job (section 7.2).
+- **Prologue/epilogue**: `TARGET_EXPAND_PROLOGUE` for dynamic frames. Static frames come later, through the `.r88.callgraph` mechanism (section 8.3), since GCC has no backend whole-program pass.
+- **Attributes**: `interrupt`, `naked`, `reentrant`, `fixed`, `bank`.
+- **libgcc**: `libgcc/config/r88/` with `t-r88` that uses the shared hand-written helpers from this repo's runtime (section 11) and soft-fp for float and double.
+- **Reference ports to study**: AVR (8-bit, i16 int, named address spaces, LRA migration), MSP430, and the unofficial gcc-6502 (memory-backed hard registers).
+
+---
+
+## 11. Runtime, C library and startup
+
+All of this lives **in this repository**, is shared by both compilers, and is built once per compiler from the same sources.
+
+### 11.1 r88rt (`runtime/`)
+Hand-written assembly with libgcc names and the section 6.3 convention: 8/16/32/64-bit multiply, divide and modulo, variable shifts, `memcpy`/`memset` fast paths using BC + DD, pseudo-register save/restore for prologues and interrupts, bank stubs and `__far_*` helpers. Clang links it instead of compiler-rt builtins, which assume a 32-bit `int` in places. The SDK's `mul8`/`div16` and r88rt can share implementations, because the conventions match. Soft float comes from libgcc soft-fp for GCC, and from compiler-rt soft-float routines, or the same soft-fp objects, for Clang; that choice is made in M5. Float routines get the most optimization effort, since float is the recommended type.
+
+### 11.2 C library
+**picolibc** (proposed). It supports GCC and Clang, has 16-bit-`int` targets (AVR, MSP430), and has a small stdio. Only a thin port is needed: `setjmp`/`longjmp`, crt0, and the stdio hooks. On MiSTeRocket, `stdout` writes to the text layer through the SDK binding, or to the semihosting port under the simulator.
+
+### 11.3 Startup and linker scripts (`bsp/`), selected with `-mboard=`
+- **`misterocket`** (default):
+  - `_start` is at **`$0000`** (VMA = LMA = 0). It runs `lds $FE00`, `cld`, and `sei`, then zeroes `.bss` (SDRAM is not cleared on load).
+  - It then copies `.data` from a **pristine load image kept beyond the first 64 KB** (through the data window, or DMA). The OSD Reset restarts at `$0000` without reloading the file, so this gives a clean start every time, and it costs no CPU address space.
+  - It writes the IRQ/NMI vectors at `$FFFA`/`$FFFC` to weak default handlers, maps the bank windows to their initial pages, runs `.init_array`, calls `main`, and then `exit`, which halts with interrupts still running, as the SDK does.
+  - Linker scripts: `misterocket.ld` (flat) and `misterocket-banked.ld` (section 7.1, generated).
+- **`r88computer`**: the Cyclone IV system (section 2.2).
+- **`rom`**: generic ROM with `.vectors` at `$FFFA` and execution from the reset vector.
+- **`sim`**: for the simulator (section 12), with semihosting.
+
+### 11.4 MiSTeRocket SDK interop (done: `sdk-glue/`)
+Because the ABI matches the SDK, C calls SDK routines directly. The SDK is written for r88asm, so **`sdk-glue/tools/convert_sdk.py` converts it to GNU assembler syntax** as libmisterocket's sources. The misterocket repo stays the one source of truth: the converter is rerun when the SDK changes, and `--check` fails in CI if the converted copy is stale.
+
+- **One object per `.ifused` block.** Each block becomes its own file and, once there is an assembler, its own member of `libmisterocket.a`. An archive member is linked only when something uses one of its names. That is what `.ifused` does, and a program's own definition of a name still keeps the library's out.
+- **Workspace and settings.** The workspace (`$FF00-$FFF9`) becomes absolute symbols. Settings (`SDK_STACK`, `TEXT_LAYER`, …) keep their `.ifndef` defaults. A program that needs other settings builds its own copy of the library with `--defsym NAME=value`, and passes the same values to C as `-DNAME=value`. r88asm programs instead set them in the program, before the SDK files are included.
+- **What the conversion changes:**
+  - `.low`/`.high` become `lo()`/`hi()`, `$`/`%` numbers become `0x`/`0b`, and character constants become numbers.
+  - Expressions are parenthesized, because GNU as groups operators differently, and `~x` gets a 16-bit mask.
+  - `.byte "…"` becomes `.ascii`, `.word` becomes `.2byte`, and `.res` becomes `.skip`.
+  - `.fill` gets GNU's repeat/size/value arguments.
+  - Macro parameters become `\name`, macro-local labels become `.Lname\@`, and macro arguments are written without spaces.
+- **C headers.** `include/misterocket/io.h` (registers) and `sdk_defs.h` (constants, settings, workspace variables) are generated. `sdk.h` (prototypes) is written by hand, with each argument's register noted. Wrappers return the carry results as `bool` (section 6.3), and `div8_qr` returns div8's two results as a struct.
+- **C name clashes.** The SDK's random number routine is `sdk_rand`, renamed from `rand` in the SDK itself so it can't clash with the C library's `rand`.
+- **Startup.** `entry.s` (the jump at `$0000`) and `_sdk_start` start hand-written GNU-syntax programs. For C, crt0 (M5) will do what `_sdk_start` does (stack, RAM clear, vectors, `sdk_rand` seed, frame IRQ) as well as the C runtime's own setup.
+- **How it is checked** (`tools/test_conversion.py`), since there is no r88 GNU assembler yet:
+  - The converted sources are read back with GNU as's rules and turned into r88asm again (`gas2r88.py`). The rules modeled are its precedence, its `~` and comparison values, macro arguments split at spaces, `.fill`'s arguments and `.ascii` escapes.
+  - Every program that uses the SDK (six demos, Klondike, the SDK test and the template) must build **byte-identical** with the original and with the round-tripped SDK.
+  - 5,000 random expressions must keep their values.
+  - The wrappers run on mremu.
+  - Once the assembler exists (M2), the test also assembles libmisterocket for real and compares the code it produces.
+
+---
+
+## 12. Simulator and testing
+
+### 12.1 Simulator
+MiSTeRocket's emulator already has a **dependency-free CPU model**, `misterocket/emu/cpu.c`. It has the Verilog core's flags, stack order, interrupt behavior and microcode step counts, and it is checked against every example and cycle count in the instruction docs. **Reuse it instead of writing a new one.**
+- **`sim/r88run`**: a small headless runner around `cpu.c` (through a submodule, or from the `rocket88` repo once the planned emulator core library lands there). It loads ELF or `.R88` files, models the MiSTeRocket MMU and 32 MB of SDRAM, and has **semihosting** registers in `$FEF0-$FEFF`, the I/O range the MiSTeRocket docs leave "Reserved / debug":
+
+  | Address | R/W | Use |
+  |---|---|---|
+  | `$FEF0` | W | `putchar`: write a byte to standard output |
+  | `$FEF1` | R | `getchar`: the next byte of standard input, `$FF` at the end (read `$FEF2` to tell `$FF` from the end) |
+  | `$FEF2` | R | Bit 0: standard input has ended |
+  | `$FEF3` | W | `exit`: stop, with this byte as the exit code |
+  | `$FEF4-$FEF7` | R | Cycle counter, low byte first. Reading `$FEF4` latches the rest. |
+
+  On the real core, these addresses read 0 and ignore writes, so a test build that runs there just prints nothing. mremu could adopt the same registers later. It runs compiler test suites fast and headless, and reports a cycle count for benchmarks.
+- **Full-system checks** use `mremu --headless` (screenshots, `--event` input) for programs that use video, sound or the SDK.
+- Occasional runs on the Verilog testbenches and real hardware confirm that the emulator matches.
+
+### 12.2 Test layers
+1. *Encoding*: one golden file of every instruction and addressing mode, checked by gas, `llvm-mc`, r88asm (bytes must match exactly) and both disassemblers (round trip).
+2. *Relocations, linking and banking*: multi-object programs, `PAGE` relocations, generated banked linker scripts, the bank-crossing error, and `.R88` layout (file offset = SDRAM address), checked with objdump and by running on r88run.
+3. *Codegen unit tests*: LLVM `lit`/FileCheck tests under `llvm/test/CodeGen/R88`, and GCC `gcc.target/r88` DejaGnu tests.
+4. *Execution*: the GCC torture tests (`gcc.c-torture/execute`) through a DejaGnu board file that runs on r88run, the LLVM `test-suite` SingleSource subset, and picolibc's own tests.
+5. *ABI conformance*: a generated test matrix (in the style of GCC's `struct-layout-1` and `compat` tests) with three parties: GCC, Clang, and hand-written assembly that follows the SDK convention.
+6. *Banking*: programs just under and just over the flat 48 KB (no stubs, then automatic banks), calls across many banks, function pointers to banked functions, SDK carry results through stubs, far-pointer walks across page boundaries, and IRQs that fire during bank switches.
+7. *System*: C demos (a C port of `hello.asm` and a sprite demo) on mremu headless with screenshot comparison, then on a MiSTer.
+
+### 12.3 CI
+GitHub Actions builds binutils, r88run, and each compiler fork at its pinned commit (with ccache), then runs layers 1–6. Compiler builds are slow, so run full builds nightly and run the binutils, sim and runtime checks on every push.
+
+---
+
+## 13. Repository layout and upstream strategy
+
+GCC has no out-of-tree backend mechanism, and LLVM experimental targets must be in-tree. So the compiler and binutils sources live in **forks**, and this repo is the umbrella that holds everything compiler-independent and pins the forks.
+
+```
+r88-backends/
+├── docs/            DESIGN.md (this file), ABI.md, ELF.md, ASM.md, BANKING.md
+├── isa/             opcodes.tsv: the one opcode description both backends and gas are generated from
+├── upstream/        git submodules → forks, each on an `r88` branch
+│   ├── binutils-gdb
+│   ├── gcc
+│   └── llvm-project
+├── sim/             r88run (uses misterocket's cpu.c)
+├── runtime/         r88rt: helpers, the bank-call routine stubs use, far access, crt0, setjmp
+├── bsp/             per-board linker scripts, the bank packer (r88-bank), headers, startup
+│   ├── misterocket/
+│   ├── r88computer/
+│   └── rom/
+├── sdk-glue/        libmisterocket: the SDK converted to gas syntax (tools/convert_sdk.py),
+│                    C headers and wrappers, and the conversion's tests
+├── libc/            picolibc port files / build glue
+├── tests/           encoding goldens, ABI matrix, banking tests, DejaGnu board files
+└── scripts/         build-toolchain.sh (binutils → gcc stage1 → picolibc → gcc final; llvm + runtimes)
+```
+
+- Pin each fork to a **release branch** (the latest binutils, GCC and LLVM releases when work starts) and rebase onto new releases on a schedule, instead of tracking trunk.
+- Upstreaming: binutils is the most realistic upstream target once stable. LLVM expects an active maintainer community before accepting even an experimental target, and GCC expects a maintainer and test results. Plan for long-lived forks, keep target changes inside `*/r88/` directories to keep rebases cheap, and revisit upstreaming after a release.
+
+---
+
+## 14. Integration plan and milestones
+
+Each milestone ends with something runnable. Banking is part of the plan from M0 rather than a later add-on: the ELF and ABI support for it is frozen with v0, binutils supports it in M2, and each compiler supports it in its first usable release.
+
+| # | Milestone | Deliverables | Exit criteria |
+|---|---|---|---|
+| **M0** | Specs and scaffolding | `ABI.md` (from section 6 and the SDK), `ELF.md`, `ASM.md`, `BANKING.md`, `isa/opcodes.tsv`, repo layout, submodules, CI skeleton | Specs reviewed. EM_R88 value, relocation numbers and the semihosting address picked. |
+| **M1** | Simulator | r88run on `cpu.c` with the MMU and semihosting | Hand-assembled (r88asm) test programs, including banked ones, run with the right exit codes and cycle counts. |
+| **M2** | binutils | gas, ld with `PAGE`/`CALL16` relocations, bank stubs and the bank-crossing check, `r88-bank`, the MiSTeRocket, r88computer and ROM scripts, objdump, objcopy to `.R88`, `libmisterocket.a` built from `sdk-glue` | Encoding golden matches r88asm byte for byte. A hand-written multi-file **banked** program links to a `.R88` that runs on r88run and mremu. **ABI and ELF frozen (v0).** |
+| **M3a** | LLVM MC | Generated encodings, AsmParser, Disassembler, ELF writer | `llvm-mc` output is byte-identical to gas on the golden file, and objects interlink with gas objects. |
+| **M3b** | LLVM CodeGen | GlobalISel pipeline, dynamic frames, calls, branches, pseudo-registers, `bank`, `__far`; Clang target and driver | `return 0` → torture-test subset passing at -O0 and -O2. A banked C program runs. |
+| **M4** | GCC | `config/r88`, LRA, named address space, `bank`, libgcc, the `r88-elf-gcc` driver | The same subset and banked program pass. Torture-test pass rate tracked in CI. |
+| **M5** | Runtime, libc and SDK | r88rt, picolibc port, crt0, float/double, libmisterocket with C (its conversion is done ahead of time) | `printf` hello world and a C port of `demo/hello.asm` run on mremu and a MiSTer, from **both** compilers. |
+| **M6** | Interop and conformance | GCC/Clang/assembly ABI matrix, banking stress tests, C++ (freestanding, no exceptions or RTTI to start) | The matrix is clean. Most torture tests pass on both compilers. |
+| **M7** | Optimization | Static frame overlay, branch and JMP relaxation, peepholes, far-access loop optimization, float routine tuning, benchmarks (CoreMark-style, Dhrystone, a C game) | Measurable size and cycle wins tracked per commit. |
+| **M8** | Debugging (optional) | DWARF line tables (bank-aware: banked code shares VMAs, so debug info uses LMA), then a GDB stub in r88run | Source-level stepping, including in banked code. |
+| **M9** | Optional extras | LLD port, banking data as well as code, Rust via the LLVM target, the first ISA extension once one is defined | As desired. |
+
+**Why binutils before either compiler**: GCC cannot emit objects without gas and ld, and the LLVM MC layer is easiest to verify byte for byte against an independent assembler. Banking also lives mostly in the linker, so it can be tested with hand-written assembly before either compiler exists. **Why LLVM's CodeGen is listed before GCC's**: GlobalISel and the llvm-mos precedent make LLVM the less risky route to a first working compiler, and ABI problems found there are cheaper to fix before the GCC port builds on them. This order can be swapped, or both can run in parallel with more contributors.
+
+---
+
+## 15. Risks and open questions
+
+**Risks**
+- **Register pressure** (one accumulator, one pointer). Both register allocators will struggle. Pseudo-registers and late splitting are the mitigation, and GCC's LRA is the highest-risk piece of the plan.
+- **Code size and speed of SP-relative frames** until static frames land (M7). Early compiled code will be slow and big.
+- **Signed comparison without V** makes signed loops and compares relatively expensive. Unsigned `char` helps.
+- **Bank stub cost**: a cross-bank call adds roughly 30–40 cycles. The packer groups callers with callees, and `__attribute__((fixed))` keeps hot code out of banks.
+- **The packer is new code** with no direct precedent in GNU ld, and its placement quality decides large programs' speed. It is a separate tool, so it can be improved without touching ld.
+- **Far-pointer cost**: every far access maps the window. The loop optimization in M7 matters for asset-heavy games.
+- **The ABI depends on the SDK convention**: changes to it in the misterocket repo now affect the compilers. Treat the convention as frozen once `ABI.md` v0 is published, and keep the two in step.
+- **Fork maintenance cost** over GCC and LLVM release cycles.
+
+**Open questions**
+1. On the Rocket88 Computer, are banked code and 16 KB `PAGE` relocations needed in v1, or only far data?
+2. Should C programs be allowed to put code or data in slot 6 (`$C000-$DFFF`) when they promise not to pass it to window-using SDK routines? The default keeps it empty, so flat programs get 48 KB.
+3. Should mremu implement the `$FEF0-$FEFF` semihosting registers too, so compiler tests can also run on the full-system emulator?
+4. Which upstream release versions should be pinned, and is upstreaming (binutils at least) a goal?

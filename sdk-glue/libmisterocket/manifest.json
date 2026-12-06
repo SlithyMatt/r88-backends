@@ -1,0 +1,551 @@
+{
+ "source": "misterocket 5c7817e, sdk",
+ "files": [
+  {
+   "source": "misterocket.inc",
+   "inc": "misterocket.inc",
+   "items": []
+  },
+  {
+   "source": "sdk.inc",
+   "inc": "sdk.inc",
+   "items": [
+    {
+     "file": "entry.s",
+     "kind": "entry",
+     "names": []
+    }
+   ]
+  },
+  {
+   "source": "start.asm",
+   "inc": "start.inc",
+   "items": [
+    {
+     "file": "start.s",
+     "kind": "code",
+     "names": []
+    },
+    {
+     "file": "irq_set.s",
+     "kind": "block",
+     "names": [
+      "irq_set"
+     ]
+    },
+    {
+     "file": "bitmask.s",
+     "kind": "block",
+     "names": [
+      "_bitmask"
+     ]
+    },
+    {
+     "file": "nmi_start.s",
+     "kind": "block",
+     "names": [
+      "nmi_start"
+     ]
+    },
+    {
+     "file": "nmi_stop.s",
+     "kind": "block",
+     "names": [
+      "nmi_stop"
+     ]
+    },
+    {
+     "file": "wait_frame.s",
+     "kind": "block",
+     "names": [
+      "wait_frame",
+      "wait_frames"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "math.asm",
+   "inc": "math.inc",
+   "items": [
+    {
+     "file": "mul8.s",
+     "kind": "block",
+     "names": [
+      "mul8"
+     ]
+    },
+    {
+     "file": "mul16.s",
+     "kind": "block",
+     "names": [
+      "mul16"
+     ]
+    },
+    {
+     "file": "div16.s",
+     "kind": "block",
+     "names": [
+      "div16"
+     ]
+    },
+    {
+     "file": "div8.s",
+     "kind": "block",
+     "names": [
+      "div8"
+     ]
+    },
+    {
+     "file": "sdk_rand.s",
+     "kind": "block",
+     "names": [
+      "sdk_rand",
+      "rand_below"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "mem.asm",
+   "inc": "mem.inc",
+   "items": [
+    {
+     "file": "dma_wait.s",
+     "kind": "block",
+     "names": [
+      "dma_wait"
+     ]
+    },
+    {
+     "file": "phys.s",
+     "kind": "block",
+     "names": [
+      "_phys"
+     ]
+    },
+    {
+     "file": "dma_tail.s",
+     "kind": "block",
+     "names": [
+      "_dma_tail"
+     ]
+    },
+    {
+     "file": "dma_src_bc.s",
+     "kind": "block",
+     "names": [
+      "_dma_src_bc"
+     ]
+    },
+    {
+     "file": "dma_dst_bc.s",
+     "kind": "block",
+     "names": [
+      "_dma_dst_bc"
+     ]
+    },
+    {
+     "file": "dma_dst_vram.s",
+     "kind": "block",
+     "names": [
+      "_dma_dst_vram"
+     ]
+    },
+    {
+     "file": "mem_copy.s",
+     "kind": "block",
+     "names": [
+      "mem_copy"
+     ]
+    },
+    {
+     "file": "mem_fill.s",
+     "kind": "block",
+     "names": [
+      "mem_fill"
+     ]
+    },
+    {
+     "file": "vram_write.s",
+     "kind": "block",
+     "names": [
+      "vram_write"
+     ]
+    },
+    {
+     "file": "vram_fill.s",
+     "kind": "block",
+     "names": [
+      "vram_fill"
+     ]
+    },
+    {
+     "file": "phys_copy.s",
+     "kind": "block",
+     "names": [
+      "phys_copy"
+     ]
+    },
+    {
+     "file": "phys_fill.s",
+     "kind": "block",
+     "names": [
+      "phys_fill"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "text.asm",
+   "inc": "text.inc",
+   "items": [
+    {
+     "file": "text_init.s",
+     "kind": "block",
+     "names": [
+      "text_init"
+     ]
+    },
+    {
+     "file": "text_clear.s",
+     "kind": "block",
+     "names": [
+      "text_clear"
+     ]
+    },
+    {
+     "file": "text_at.s",
+     "kind": "block",
+     "names": [
+      "text_at"
+     ]
+    },
+    {
+     "file": "text_set_color.s",
+     "kind": "block",
+     "names": [
+      "text_set_color"
+     ]
+    },
+    {
+     "file": "text_putc.s",
+     "kind": "block",
+     "names": [
+      "text_putc"
+     ]
+    },
+    {
+     "file": "text_print.s",
+     "kind": "block",
+     "names": [
+      "text_print"
+     ]
+    },
+    {
+     "file": "text_dec8.s",
+     "kind": "block",
+     "names": [
+      "text_dec8",
+      "text_dec16",
+      "text_dec16w"
+     ]
+    },
+    {
+     "file": "text_hex8.s",
+     "kind": "block",
+     "names": [
+      "text_hex8",
+      "text_hex16"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "input.asm",
+   "inc": "input.inc",
+   "items": [
+    {
+     "file": "input_update.s",
+     "kind": "block",
+     "names": [
+      "input_update"
+     ]
+    },
+    {
+     "file": "key_get.s",
+     "kind": "block",
+     "names": [
+      "key_get"
+     ]
+    },
+    {
+     "file": "key_held.s",
+     "kind": "block",
+     "names": [
+      "key_held"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "video.asm",
+   "inc": "video.inc",
+   "items": [
+    {
+     "file": "vid_hires.s",
+     "kind": "block",
+     "names": [
+      "vid_hires"
+     ]
+    },
+    {
+     "file": "layer_on.s",
+     "kind": "block",
+     "names": [
+      "layer_on",
+      "layer_off",
+      "sprites_on",
+      "sprites_off"
+     ]
+    },
+    {
+     "file": "layer_regs.s",
+     "kind": "block",
+     "names": [
+      "_layer_regs"
+     ]
+    },
+    {
+     "file": "layer_set.s",
+     "kind": "block",
+     "names": [
+      "layer_set"
+     ]
+    },
+    {
+     "file": "layer_scroll.s",
+     "kind": "block",
+     "names": [
+      "layer_scroll"
+     ]
+    },
+    {
+     "file": "pal_ptr.s",
+     "kind": "block",
+     "names": [
+      "_pal_ptr"
+     ]
+    },
+    {
+     "file": "pal_set.s",
+     "kind": "block",
+     "names": [
+      "pal_set"
+     ]
+    },
+    {
+     "file": "pal_load.s",
+     "kind": "block",
+     "names": [
+      "pal_load"
+     ]
+    },
+    {
+     "file": "spr_ptr.s",
+     "kind": "block",
+     "names": [
+      "_spr_ptr"
+     ]
+    },
+    {
+     "file": "spr_set.s",
+     "kind": "block",
+     "names": [
+      "spr_set"
+     ]
+    },
+    {
+     "file": "spr_xy.s",
+     "kind": "block",
+     "names": [
+      "_spr_xy"
+     ]
+    },
+    {
+     "file": "spr_move.s",
+     "kind": "block",
+     "names": [
+      "spr_move"
+     ]
+    },
+    {
+     "file": "spr_hide.s",
+     "kind": "block",
+     "names": [
+      "spr_hide"
+     ]
+    },
+    {
+     "file": "spr_hide_all.s",
+     "kind": "block",
+     "names": [
+      "spr_hide_all"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "sound.asm",
+   "inc": "sound.inc",
+   "items": [
+    {
+     "file": "fm_write.s",
+     "kind": "block",
+     "names": [
+      "fm_write"
+     ]
+    },
+    {
+     "file": "fm_patch.s",
+     "kind": "block",
+     "names": [
+      "fm_patch"
+     ]
+    },
+    {
+     "file": "fm_note.s",
+     "kind": "block",
+     "names": [
+      "fm_note"
+     ]
+    },
+    {
+     "file": "fm_off.s",
+     "kind": "block",
+     "names": [
+      "fm_off"
+     ]
+    },
+    {
+     "file": "fm_kc.s",
+     "kind": "block",
+     "names": [
+      "fm_kc"
+     ]
+    },
+    {
+     "file": "psg_set.s",
+     "kind": "block",
+     "names": [
+      "psg_set"
+     ]
+    },
+    {
+     "file": "psg_freq.s",
+     "kind": "block",
+     "names": [
+      "psg_freq"
+     ]
+    },
+    {
+     "file": "psg_off.s",
+     "kind": "block",
+     "names": [
+      "psg_off"
+     ]
+    },
+    {
+     "file": "psg_note.s",
+     "kind": "block",
+     "names": [
+      "psg_note"
+     ]
+    },
+    {
+     "file": "pcm_play.s",
+     "kind": "block",
+     "names": [
+      "pcm_play"
+     ]
+    },
+    {
+     "file": "pcm_stop.s",
+     "kind": "block",
+     "names": [
+      "pcm_stop"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "disk.asm",
+   "inc": "disk.inc",
+   "items": [
+    {
+     "file": "disk_wait.s",
+     "kind": "block",
+     "names": [
+      "disk_wait"
+     ]
+    },
+    {
+     "file": "disk_read.s",
+     "kind": "block",
+     "names": [
+      "disk_read",
+      "disk_write"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "save.asm",
+   "inc": "save.inc",
+   "items": [
+    {
+     "file": "save_check.s",
+     "kind": "block",
+     "names": [
+      "save_check"
+     ]
+    },
+    {
+     "file": "save_format.s",
+     "kind": "block",
+     "names": [
+      "save_format"
+     ]
+    },
+    {
+     "file": "save_read.s",
+     "kind": "block",
+     "names": [
+      "save_read"
+     ]
+    },
+    {
+     "file": "save_write.s",
+     "kind": "block",
+     "names": [
+      "save_write"
+     ]
+    }
+   ]
+  },
+  {
+   "source": "font8x8.asm",
+   "inc": "font8x8.inc",
+   "items": [
+    {
+     "file": "font8x8.s",
+     "kind": "block",
+     "names": [
+      "font8x8"
+     ]
+    }
+   ]
+  }
+ ],
+ "workspace": "workspace.s"
+}
