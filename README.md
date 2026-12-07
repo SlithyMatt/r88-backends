@@ -2,7 +2,7 @@
 
 Compiler toolchain support for the [ROCKET88](https://github.com/SlithyMatt/rocket88) 8-bit CPU: a GNU binutils port, a GCC backend, a Clang/LLVM backend, and the shared pieces both depend on (ABI, ELF definitions, runtime library, C library port, linker scripts and an instruction-set simulator for testing).
 
-Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included, and **GCC compiles C** (M4): the same tests and programs pass with `r88-elf-gcc`. M5 (the runtime and the C library) is under way: both compilers link picolibc and libmisterocket, `printf` works, and a C port of the MiSTeRocket hello demo draws the same screen as the assembly one (and GCC's build of it runs on a MiSTer); both have software floating point. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
+Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included, and **GCC compiles C** (M4): the same tests and programs pass with `r88-elf-gcc`. M5 (the runtime and the C library) is under way: both compilers link picolibc and libmisterocket, `printf` works, and a C port of the MiSTeRocket hello demo draws the same screen as the assembly one (and both compilers' builds of it run on a MiSTer); both have software floating point. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
 
 | Path | |
 |---|---|
@@ -84,11 +84,11 @@ Both drivers link it, and for the MiSTeRocket board libmisterocket, the SDK, who
 ```
 
 ## Building on Windows
-binutils, GCC and picolibc build on Windows in an [MSYS2](https://www.msys2.org) UCRT64 shell (`winget install MSYS2.MSYS2`), which has the tools they need:
+binutils, GCC, LLVM and picolibc build on Windows in an [MSYS2](https://www.msys2.org) UCRT64 shell (`winget install MSYS2.MSYS2`), which has the tools they need:
 ```
-pacman -S --needed make bison flex diffutils git mingw-w64-ucrt-x86_64-{gcc,gmp,mpfr,mpc,isl,meson,ninja,python}
+pacman -S --needed make bison flex diffutils git mingw-w64-ucrt-x86_64-{gcc,gmp,mpfr,mpc,isl,cmake,meson,ninja,python}
 ```
-Clone the forks with `-c core.autocrlf=false` (as in `git clone -c core.autocrlf=false -b r88 ...`): GCC's build fails on files checked out with CRLF line ends, which Git for Windows gives by default. Then run the scripts above as they are, from the UCRT64 shell. The tools are native Windows programs, so the scripts give them Windows paths (`C:/...`), and as a native `r88-elf-gcc` can't run `bsp/r88-ld`, a Python script, `build-runtime.sh` installs `r88-ld.exe` in its place, which runs it with `python.exe` from `PATH` (or `%R88_PYTHON%`). The compiled toolchain then runs from any shell, and `tests/libc/test_libc.py --compiler gcc` passes there. LLVM isn't tried on Windows yet.
+Clone the forks with `-c core.autocrlf=false` (as in `git clone -c core.autocrlf=false -b r88 ...`): GCC's build fails on files checked out with CRLF line ends, which Git for Windows gives by default. Then run the scripts above as they are, from the UCRT64 shell. The tools are native Windows programs, so the scripts give them Windows paths (`C:/...`), and as a native `r88-elf-gcc` can't run `bsp/r88-ld`, a Python script, `build-runtime.sh` installs `r88-ld.exe` in its place, which runs it with `python.exe` from `PATH` (or `%R88_PYTHON%`). Clang's driver runs `r88-bank` with the same Python. binutils and GCC then run from any shell; Clang needs the UCRT64 DLLs, so outside that shell add `C:\msys64\ucrt64\bin` to `PATH`. `tests/libc/test_libc.py` passes with both compilers, but `tests/codegen/test_codegen.py` doesn't run on Windows yet.
 
 mremu builds in the same shell with SDL2 (`pacman -S mingw-w64-ucrt-x86_64-SDL2`, then `make` in `../misterocket/emu`). The tests need a build with `--semihost`.
 
