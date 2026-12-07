@@ -2,15 +2,15 @@
 
 Compiler toolchain support for the [ROCKET88](https://github.com/SlithyMatt/rocket88) 8-bit CPU: a GNU binutils port, a GCC backend, a Clang/LLVM backend, and the shared pieces both depend on (ABI, ELF definitions, runtime library, C library port, linker scripts and an instruction-set simulator for testing).
 
-Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
+Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, and **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
 
 | Path | |
 |---|---|
 | [docs/](docs) | The design, the ELF definition and the C ABI |
-| [isa/](isa) | `opcodes.tsv`, the one description of the instruction set, made from the rocket88 docs; `gen_binutils.py` writes binutils' opcode table from it |
+| [isa/](isa) | `opcodes.tsv`, the one description of the instruction set, made from the rocket88 docs; `gen_binutils.py` and `gen_llvm.py` write binutils' and LLVM's instruction tables from it |
 | [bsp/](bsp) | Board linker scripts (MiSTeRocket flat and banked, the Rocket88 Computer's boot RAM, generic ROM), and `r88-bank`, the bank packer |
 | [sdk-glue/](sdk-glue) | The MiSTeRocket SDK converted for the GNU toolchain, with C headers |
-| [tests/](tests) | Encoding tests (gas against r88asm), ELF conformance tests, link and bank packer tests (programs run on mremu), and ROM layout tests (run on the Verilog core) |
+| [tests/](tests) | Encoding tests (gas against r88asm), LLVM MC tests (llvm-mc against gas), ELF conformance tests, link and bank packer tests (programs run on mremu), and ROM layout tests (run on the Verilog core) |
 | [scripts/](scripts) | Building the toolchain |
 
 ## Building binutils
@@ -24,6 +24,15 @@ python3 tests/link/test_link.py     # needs ../misterocket, for mremu
 python3 tests/bank/test_bank.py
 python3 tests/rom/test_rom.py       # needs ../rocket88 and Icarus Verilog
 ```
+
+## Building LLVM
+The LLVM target is on the `r88` branch of [SlithyMatt/llvm-project](https://github.com/SlithyMatt/llvm-project), based on LLVM 23.1. So far it is the MC layer: `llvm-mc` assembles and disassembles Rocket88 code, as gas does, and `llvm-objdump` disassembles objects. Clone it beside this repository; building needs CMake and Ninja, and binutils for the tests:
+```
+git clone -b r88 --filter=blob:none https://github.com/SlithyMatt/llvm-project.git ../llvm-project
+scripts/build-llvm.sh               # builds llvm-mc, llvm-objdump, ... in ../r88-build/llvm/bin
+python3 tests/mc/test_mc.py         # needs ../misterocket and ../rocket88, as above
+```
+After a change to `isa/opcodes.tsv`, run `python3 isa/gen_llvm.py` to rewrite the target's instruction table.
 
 ## Banked programs
 A MiSTeRocket program too big for the flat 48 KB is linked with a script the bank packer writes. Give `r88-bank` the same files as ld, in the same order:
