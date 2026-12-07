@@ -41,6 +41,9 @@ if [ ! -f config.status ]; then
 		--with-as="$PREFIX/bin/r88-elf-as" --with-ld="$PREFIX/bin/r88-elf-ld" \
 		$LIBS MAKEINFO=true
 fi
+# libgcc.a is added to, not rewritten: remove it, so that functions
+# config/r88/t-r88 now leaves out (libr88rt's) don't linger in it
+rm -f r88-elf/libgcc/libgcc.a
 make -j"$JOBS" MAKEINFO=true all-gcc all-target-libgcc
 make MAKEINFO=true install-gcc install-target-libgcc
 R88_CC="$PREFIX/bin/r88-elf-gcc" "$HERE/scripts/build-runtime.sh" "$PREFIX/r88-elf"

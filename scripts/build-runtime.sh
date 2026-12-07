@@ -36,7 +36,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 "$TOOLS/r88-elf-as" -o "$SYSROOT/lib/crt0.o" "$HERE/runtime/crt0.s"
 mkdir "$TMP/rt" "$TMP/sdk"
-SOFT_FLOAT="addsf3 subsf3 mulsf3 divsf3 negsf2 comparesf2 powisf2
+SOFT_FLOAT="mulsf3 divsf3 negsf2 comparesf2 powisf2
 	adddf3 subdf3 muldf3 divdf3 negdf2 comparedf2 powidf2
 	extendsfdf2 truncdfsf2
 	fixsfsi fixunssfsi fixsfdi fixunssfdi fixdfsi fixunsdfsi fixdfdi fixunsdfdi
