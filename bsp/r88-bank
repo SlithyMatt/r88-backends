@@ -50,6 +50,12 @@ BOARDS = {
                         banked_script="misterocket/misterocket-banked.ld"),
 }
 
+# ld options that take a separate argument, which isn't an input file
+LD_ARG_OPTIONS = {"-o", "-e", "-u", "-T", "-L", "-l", "-m", "-z", "-Map", "-y",
+                  "--entry", "--undefined", "--script", "-a", "-A", "-b", "-F", "-f",
+                  "-G", "-h", "-R", "--defsym", "--section-start", "-Ttext", "-Tdata",
+                  "-Tbss", "--wrap", "--oformat", "--format", "-Y", "-c"}
+
 R_8, R_16, R_CALL16, R_LO8, R_HI8, R_PCREL8, R_32 = 1, 2, 3, 4, 5, 6, 7
 COMMON_STUB_SIZE, STUB_SIZE = 80, 15        # .bank_stubs (docs/ELF.md)
 EM_R88 = 0x5288
@@ -169,11 +175,17 @@ def glob_quote(path):
     return path
 
 
-def load(inputs, libdirs, undefined):
+def load(inputs, libdirs, undefined, defsyms=()):
     """The objects ld will link, in its order: every plain object, and the
     archive members that define a symbol something before needs, as ld
-    pulls them (each archive is searched until it gives no more)."""
+    pulls them (each archive is searched until it gives no more).
+    defsyms: (name, value) from --defsym, where value is a symbol (an
+    alias, which makes the symbol needed) or a number."""
     objs, defs, undef = [], {}, set(undefined)
+    for name, value in defsyms:
+        defs[name] = (None, 0, 0, False)        # absolute, for now
+        if not re.match(r"^(0[xX][0-9a-fA-F]+|\d+)$", value):
+            undef.add(value)
 
     def add(o):
         objs.append(o)
@@ -184,7 +196,32 @@ def load(inputs, libdirs, undefined):
             undef.add(name)
         undef.difference_update(defs)
 
+    def search(archive):
+        """Take the members of archive (members, taken) that define
+        something needed, until it gives no more; whether it gave any."""
+        members, taken = archive
+        gave = False
+        while True:
+            more = False
+            for i, m in enumerate(members):
+                if i not in taken and any(n in undef for n, _, _, _, _ in m.defined()):
+                    taken.add(i)
+                    add(m)
+                    more = gave = True
+            if not more:
+                return gave
+
+    group = None                    # the archives of an open --start-group
     for item in inputs:
+        if item == "--start-group":
+            group = []
+            continue
+        if item == "--end-group":
+            # As ld: search the group's archives again until none gives more
+            while group and any([search(a) for a in group]):
+                pass
+            group = None
+            continue
         path = item
         if item.startswith("-l"):
             cands = [os.path.join(d, "lib%s.a" % item[2:]) for d in libdirs]
@@ -195,18 +232,14 @@ def load(inputs, libdirs, undefined):
         if data[:8] != b"!<arch>\n":
             add(Object(path, glob_quote(path), data))
             continue
-        members = [Object("%s(%s)" % (path, m), "%s:%s" % (glob_quote(path), glob_quote(m)), b)
-                   for m, b in archive_members(path, data)]
-        taken = set()
-        while True:
-            more = False
-            for i, m in enumerate(members):
-                if i not in taken and any(n in undef for n, _, _, _, _ in m.defined()):
-                    taken.add(i)
-                    add(m)
-                    more = True
-            if not more:
-                break
+        archive = ([Object("%s(%s)" % (path, m), "%s:%s" % (glob_quote(path), glob_quote(m)), b)
+                    for m, b in archive_members(path, data)], set())
+        search(archive)
+        if group is not None:
+            group.append(archive)
+    for name, value in defsyms:
+        if value in defs:
+            defs[name] = defs[value]
     return objs, defs
 
 
@@ -359,8 +392,15 @@ def plan(objs, defs, board, args, log):
             stubs.to_main(g)
     budget = board["main"]
     if main_used + stubs.size() > budget:
+        data = image - sum(u.size for u in code)
+        pinned = sorted((u for u in code if u.place == "main"), key=lambda u: -u.size)
+        detail = ["%d bytes of data and constants, %d of bank stubs" % (data, stubs.size())]
+        detail += ["%6d  %s  [%s]" % (u.size, u.label(), u.why) for u in pinned[:12]]
+        if len(pinned) > 12:
+            detail.append("%6d  in %d more" % (sum(u.size for u in pinned[12:]), len(pinned) - 12))
         raise Error("the main code bank needs %d bytes for data, the boot code and pinned "
-                    "code, and has %d" % (main_used + stubs.size(), budget))
+                    "code, and has %d:\n  %s" % (main_used + stubs.size(), budget,
+                                                  "\n  ".join(detail)))
     free = [g for g in groups if g[0].pin is None]
     free.sort(key=lambda g: (-sum(u.calls_in for u in g) / max(1, sum(u.size for u in g)),
                              sum(u.size for u in g), g[0].label()))
@@ -540,8 +580,10 @@ def report(objs, banks, board):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="r88-bank", description=__doc__.split("\n")[0],
+                                 allow_abbrev=False,
                                  epilog="The rest of the arguments are the files ld links, "
-                                        "and -L and -l options.")
+                                        "-L and -l options, and --start-group and --end-group; "
+                                        "ld's other options are skipped.")
     ap.add_argument("-o", dest="output", required=True, help="the linker script to write")
     ap.add_argument("--board", default="misterocket", choices=sorted(BOARDS))
     ap.add_argument("--map", help="write where each section went, with its size and calls")
@@ -549,6 +591,8 @@ def main(argv=None):
     ap.add_argument("--gc-sections", action="store_true", help="as ld will be given")
     ap.add_argument("-e", "--entry", default="_start")
     ap.add_argument("-u", "--undefined", action="append", default=[])
+    ap.add_argument("--defsym", action="append", default=[], metavar="SYM=VALUE",
+                    help="as ld will be given: VALUE a symbol or a number")
     ap.add_argument("--boot-stop", action="append", default=["main"], metavar="SYM",
                     help="where the boot code ends (default: main)")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -562,16 +606,27 @@ def main(argv=None):
             libdirs.append(a[2:])
         elif a == "-l":
             inputs.append("-l" + next(it))
+        elif a in ("--start-group", "-("):
+            inputs.append("--start-group")
+        elif a in ("--end-group", "-)"):
+            inputs.append("--end-group")
         elif a.startswith("-l") or not a.startswith("-"):
             inputs.append(a)
-        else:
-            ap.error("unknown option %s" % a)
+        elif a in LD_ARG_OPTIONS:
+            next(it, None)          # another of ld's options, and its argument
+        # else another of ld's options, which changes nothing here
     if not inputs:
         ap.error("no input files")
     board = BOARDS[args.board]
     log = (lambda m: print("r88-bank: " + m, file=sys.stderr)) if args.verbose else (lambda m: None)
     try:
-        objs, defs = load(inputs, libdirs, [args.entry] + args.undefined)
+        defsyms = []
+        for d in args.defsym:
+            name, eq, value = d.partition("=")
+            if not eq:
+                raise Error("--defsym %s: not SYM=VALUE" % d)
+            defsyms.append((name.strip(), value.strip()))
+        objs, defs = load(inputs, libdirs, [args.entry] + args.undefined, defsyms)
         resolve(objs, defs)
         banks = plan(objs, defs, board, args, log)
         text = script(objs, banks, board, os.path.dirname(os.path.realpath(__file__)))

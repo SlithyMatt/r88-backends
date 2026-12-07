@@ -32,6 +32,9 @@ LD_ARG_OPTIONS = {"-o", "-e", "-u", "-T", "-L", "-l", "-m", "-z", "-Map", "-y",
                   "-Tbss", "--wrap", "--oformat", "--format", "-Y", "-c"}
 
 
+GROUP_OPTIONS = {"--start-group", "--end-group", "-(", "-)"}
+
+
 def find_ld():
     if os.environ.get("R88_LD"):
         return os.environ["R88_LD"]
@@ -72,7 +75,7 @@ def main(argv):
         return subprocess.call([ld] + args)
 
     # What r88-bank must see: the files and -L/-l in order, the entry,
-    # -u symbols and --gc-sections
+    # -u and --defsym symbols and --gc-sections
     bank = ["--board", board]
     files = []
     i = 0
@@ -83,7 +86,7 @@ def main(argv):
             files += [a + nxt]
             i += 2
             continue
-        if a.startswith("-L") or a.startswith("-l"):
+        if a.startswith("-L") or a.startswith("-l") or a in GROUP_OPTIONS:
             files.append(a)
         elif a == "--gc-sections":
             bank.append(a)
@@ -95,12 +98,20 @@ def main(argv):
             bank += ["-u", nxt]
         elif a.startswith("--undefined="):
             bank += ["-u", a.split("=", 1)[1]]
+        elif a == "--defsym" and nxt is not None:
+            bank += ["--defsym", nxt]
+        elif a.startswith("--defsym="):
+            bank += ["--defsym", a.split("=", 1)[1]]
         if a in LD_ARG_OPTIONS and nxt is not None:
             i += 2
             continue
         if not a.startswith("-"):
             files.append(a)
         i += 1
+
+    # No input files (--version, --help, ...): nothing to place
+    if not any(not f.startswith("-") for f in files):
+        return subprocess.call([ld] + args)
 
     with tempfile.TemporaryDirectory(prefix="r88-ld-") as tmp:
         if board in BANKED_BOARDS:

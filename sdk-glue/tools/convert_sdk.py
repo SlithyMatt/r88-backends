@@ -638,6 +638,11 @@ def convert(sdk):
             owner = defined_in.get(ref)
             if owner is not None and owner is not it:
                 exported[owner.file].add(ref)
+    # What the C glue (sdk-glue/glue) uses: the interrupt dispatchers
+    for name in GLUE_REFS:
+        if name not in defined_in:
+            raise ConvertError("the C glue uses %s, which nothing defines" % name)
+        exported[defined_in[name].file].add(name)
 
     for it in all_items:
         head = [header.rstrip("\n")]
@@ -849,6 +854,11 @@ def workspace_symbols(sdk_decl):
         nxt = eq[i + 1][0] if i + 1 < len(eq) else addr
         out[name] = (addr, nxt - addr)
     return out
+
+
+# SDK names that sdk-glue/glue's hand-written code uses, which the SDK
+# itself doesn't export: they are made global too
+GLUE_REFS = ("_sdk_irq", "_sdk_nmi")
 
 
 def workspace_member(header, workspace):

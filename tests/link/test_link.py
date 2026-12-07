@@ -53,11 +53,13 @@ def tools(d):
 
 
 def build_library(t, work):
-    """libmisterocket.a from the generated sources and the wrappers, and
-    entry.o, which the program links explicitly (it defines no symbol)."""
+    """libmisterocket.a from the generated sources, the wrappers and the C
+    glue, and entry.o, which the program links explicitly (it defines no
+    symbol)."""
     objs = []
     sources = sorted(glob.glob(os.path.join(LIB, "*.s"))) + \
-        sorted(glob.glob(os.path.join(REPO, "sdk-glue", "wrappers", "*.s")))
+        sorted(glob.glob(os.path.join(REPO, "sdk-glue", "wrappers", "*.s"))) + \
+        sorted(glob.glob(os.path.join(REPO, "sdk-glue", "glue", "*.s")))
     bad = []
     for src in sources:
         o = os.path.join(work, os.path.basename(src)[:-2] + ".o")

@@ -28,11 +28,16 @@ if command -v brew >/dev/null 2>&1; then
 	done
 fi
 cd "$BUILD"
+# Built before constructors went in .init_array (M5): configure again
+if [ -f config.status ] && ! grep -q enable-initfini-array config.status; then
+	rm -f config.status gcc/config.status gcc/Makefile
+fi
 if [ ! -f config.status ]; then
 	"$SRC/configure" --target=r88-elf --prefix="$PREFIX" --enable-languages=c \
 		--disable-nls --disable-shared --disable-threads --disable-libssp \
 		--disable-libquadmath --disable-libgomp --disable-libatomic \
 		--disable-lto --disable-multilib --without-headers --with-newlib \
+		--enable-initfini-array \
 		--with-as="$PREFIX/bin/r88-elf-as" --with-ld="$PREFIX/bin/r88-elf-ld" \
 		$LIBS MAKEINFO=true
 fi

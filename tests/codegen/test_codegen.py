@@ -41,7 +41,7 @@ WORKSPACE = os.path.dirname(REPO)
 RUNTIME = os.path.join(REPO, "runtime")
 LIST = os.path.join(HERE, "torture.txt")
 LEVELS = ["-O0", "-O2"]
-EOT = "\x04"  # what a test build's exit() writes first (runtime/crt0.s)
+EOT = "\x04"  # what a test build of _exit writes first (runtime/crt0.s)
 
 # How the torture tests are compiled: as GCC's harness does, in the
 # default C (gnu17) with warnings off, and with the old C that GCC accepts
@@ -63,9 +63,11 @@ UNSUPPORTED = {"int32plus", "int32", "int128", "ptr32plus", "size32plus", "lp64"
 # msp430), alignment 1 (pdp11), no I/O (freestanding)
 LIKE = ("avr", "msp430", "pdp11", "freestanding", "size20plus", "size32plus")
 STACK = 4096  # Stack bytes a test may need
-# Tests in torture.txt that call the C library with GCC, where Clang
-# optimizes the call away: skipped with GCC until the C library (M5)
-NEEDS_LIBC_WITH_GCC = {"20071120-1.c"}  # malloc
+# Programs of tests/codegen/c too big to link with Clang: compiler-rt's
+# double routines, as Clang compiles them, are more than a main code bank
+# holds (__divdf3 alone is 16 KB), until the hand-written ones (DESIGN.md
+# 11.1) or denser code
+TOO_BIG_WITH_CLANG = {"double.c"}
 # The options tests add that mean something to Clang
 CLANG_FLAGS = {"-fwrapv", "-fno-strict-aliasing", "-fno-inline", "-ffast-math",
                "-fgnu89-inline", "-fno-trapping-math", "-fomit-frame-pointer",
@@ -149,6 +151,14 @@ def first_error(err):
     return lines[-1] if lines else "?"
 
 
+def soft_float():
+    """Clang's soft float routines: the compiler-rt files that
+    scripts/build-runtime.sh lists"""
+    text = open(os.path.join(REPO, "scripts", "build-runtime.sh")).read()
+    m = re.search(r'SOFT_FLOAT="([^"]*)"', text)
+    return m.group(1).split()
+
+
 class Tools:
     def __init__(self, args):
         def pick(installed, built):
@@ -165,6 +175,12 @@ class Tools:
         self.objcopy = pick("r88-elf-objcopy", "binutils/objcopy")
         self.objdump = pick("r88-elf-objdump", "binutils/objdump")
         self.emu = os.path.join(args.misterocket, "emu", "mremu")
+        # Where the C library is installed, and compiler-rt's sources
+        if self.gcc:
+            self.libc = os.path.join(args.install, "r88-elf", "lib")
+        else:
+            self.libc = os.path.join(args.llvm, "r88-elf", "lib")
+        self.builtins = os.path.join(WORKSPACE, "llvm-project", "compiler-rt", "lib", "builtins")
 
     def build_runtime(self, work):
         """A sysroot for the driver, as scripts/build-runtime.sh installs
@@ -182,10 +198,21 @@ class Tools:
                           os.path.join(RUNTIME, "crt0.s")])
         if rc:
             return None, "crt0.s: " + err
+        # libr88rt: runtime/*.c and *.s, and for Clang, the soft float from
+        # compiler-rt and runtime/clang, as scripts/build-runtime.sh builds it
         objs = []
-        for src in sorted(glob.glob(os.path.join(RUNTIME, "*.c"))):
-            o = os.path.join(work, os.path.basename(src)[:-2] + ".o")
-            rc, _, err = run(self.cc + ["-Os", "-ffreestanding", "-c", "-o", o, src])
+        sources = sorted(glob.glob(os.path.join(RUNTIME, "*.c")))
+        sources += [s for s in sorted(glob.glob(os.path.join(RUNTIME, "*.s")))
+                    if not s.endswith("crt0.s")]
+        if not self.gcc:
+            sources += [os.path.join(self.builtins, f + ".c") for f in soft_float()]
+            sources += sorted(glob.glob(os.path.join(RUNTIME, "clang", "*.c")))
+        for src in sources:
+            o = os.path.join(work, "rt_" + os.path.basename(src)[:-2] + ".o")
+            if src.endswith(".s"):
+                rc, _, err = run([self.as_, "-o", o, src])
+            else:
+                rc, _, err = run(self.cc + ["-Os", "-ffreestanding", "-c", "-o", o, src])
             if rc:
                 return None, "%s: %s" % (os.path.basename(src), err[-300:])
             objs.append(o)
@@ -193,6 +220,33 @@ class Tools:
         rc, _, err = run([self.ar, "rcs", lib] + objs)
         if rc:
             return None, "ar: " + err
+
+        # libmisterocket, for the misterocket board's default link
+        objs = []
+        sdk = os.path.join(REPO, "sdk-glue")
+        for src in sorted(glob.glob(os.path.join(sdk, "libmisterocket", "*.s")) +
+                          glob.glob(os.path.join(sdk, "wrappers", "*.s")) +
+                          glob.glob(os.path.join(sdk, "glue", "*.s"))):
+            if src.endswith(os.sep + "entry.s"):
+                continue
+            o = os.path.join(work, "sdk_%s_%s.o" % (os.path.basename(os.path.dirname(src)),
+                                                   os.path.basename(src)[:-2]))
+            rc, _, err = run([self.as_, "-I", os.path.join(sdk, "libmisterocket"), "-o", o, src])
+            if rc:
+                return None, "%s: %s" % (os.path.basename(src), err[-300:])
+            objs.append(o)
+        rc, _, err = run([self.ar, "rcs", os.path.join(sysroot, "lib", "libmisterocket.a")] + objs)
+        if rc:
+            return None, "ar: " + err
+
+        # The C library, as scripts/build-libc.sh installed it for this
+        # compiler
+        for name in ("libc.a", "libm.a"):
+            path = os.path.join(self.libc, name)
+            if not os.path.exists(path):
+                return None, "no %s: run scripts/build-libc.sh %s" % (
+                    path, "gcc" if self.gcc else "clang")
+            os.symlink(path, os.path.join(sysroot, "lib", name))
         return sysroot, None
 
     def link(self, sysroot, obj, elf):
@@ -362,6 +416,8 @@ def main():
     torture = os.path.join(args.gcc, "gcc", "testsuite", "gcc.c-torture", "execute")
     jobs = []  # (name, level, src, flags)
     for src in [] if args.only else sorted(glob.glob(os.path.join(HERE, "c", "*.c"))):
+        if not t.gcc and os.path.basename(src) in TOO_BIG_WITH_CLANG:
+            continue
         for level in LEVELS:
             jobs.append(("c/" + os.path.basename(src), level, src, []))
     if args.only:
@@ -379,9 +435,6 @@ def main():
         src = os.path.join(torture, name)
         if not os.path.exists(src):
             missing += 1  # newer than this GCC tree
-            continue
-        if t.gcc and name in NEEDS_LIBC_WITH_GCC and not args.survey:
-            skipped += 1
             continue
         applies, extra = directives(src)
         if not applies:

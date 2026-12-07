@@ -31,6 +31,23 @@ SECTIONS
 
   .rodata : { *(.rodata .rodata.*) } > rom
 
+  /* Constructors and destructors, together, for crt0 and exit */
+  .init_array :
+  {
+    __preinit_array_start = .;
+    KEEP (*(.preinit_array))
+    __preinit_array_end = .;
+    __init_array_start = .;
+    KEEP (*(SORT_BY_INIT_PRIORITY (.init_array.*)))
+    KEEP (*(.init_array))
+    __init_array_end = .;
+    __fini_array_start = .;
+    KEEP (*(SORT_BY_INIT_PRIORITY (.fini_array.*)))
+    KEEP (*(.fini_array))
+    KEEP (*(.fini_array*))	/* picolibc's atexit handlers: last, so first */
+    __fini_array_end = .;
+  } > rom
+
   /* In RAM, loaded into ROM after .rodata: the reset code copies it */
   .data :
   {
@@ -49,6 +66,11 @@ SECTIONS
   } > ram
   __bss_size = SIZEOF (.bss);
 
+  /* The heap (malloc): from .bss to the stack, less __stack_size bytes
+     for it (1 KB unless the program defines it) */
+  __heap_start = __bss_end;
+  __heap_end = __stack - (DEFINED (__stack_size) ? __stack_size : 0x400);
+
   .vectors : { KEEP (*(.vectors)) } > vectors
 
   /* The pseudo-registers __r0-__r15 (DESIGN.md 6.2) are the top 32 bytes
@@ -59,6 +81,10 @@ SECTIONS
   __r8 = __r0 + 16;      __r9 = __r0 + 18;   __r10 = __r0 + 20;  __r11 = __r0 + 22;
   __r12 = __r0 + 24;     __r13 = __r0 + 26;  __r14 = __r0 + 28;  __r15 = __r0 + 30;
   __stack = __r0;
+
+  /* What crt0 calls before the constructors to set up the board: nothing,
+     unless a library (libmisterocket) defines it */
+  PROVIDE (__r88_board_init = __r88_board_none);
 
   .comment 0 : { *(.comment) }
   /DISCARD/ : { *(.note.GNU-stack) }

@@ -2,16 +2,18 @@
 
 Compiler toolchain support for the [ROCKET88](https://github.com/SlithyMatt/rocket88) 8-bit CPU: a GNU binutils port, a GCC backend, a Clang/LLVM backend, and the shared pieces both depend on (ABI, ELF definitions, runtime library, C library port, linker scripts and an instruction-set simulator for testing).
 
-Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included, and **GCC compiles C** (M4): the same tests and programs pass with `r88-elf-gcc`. There is no C library yet (M5); GCC has software floating point (libgcc's), Clang none yet. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
+Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included, and **GCC compiles C** (M4): the same tests and programs pass with `r88-elf-gcc`. M5 (the runtime and the C library) is under way: both compilers link picolibc and libmisterocket, `printf` works, and a C port of the MiSTeRocket hello demo draws the same screen as the assembly one; both have software floating point. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
 
 | Path | |
 |---|---|
 | [docs/](docs) | The design, the ELF definition and the C ABI |
 | [isa/](isa) | `opcodes.tsv`, the one description of the instruction set, made from the rocket88 docs; `gen_binutils.py` and `gen_llvm.py` write binutils' and LLVM's instruction tables from it |
-| [runtime/](runtime) | The C runtime: `crt0.s`, and the helpers the compiler calls (multiply and divide, `memcpy` and friends, `__far` access) |
+| [runtime/](runtime) | The C runtime: `crt0.s`, and the helpers the compiler calls (multiply and divide, `memcpy` and friends, `__far` access, and for Clang, shifts and soft float from compiler-rt) |
+| [libc/](libc) | What the C library adds for the Rocket88: its standard streams |
+| [examples/](examples) | `hello.c`, the MiSTeRocket hello demo in C |
 | [bsp/](bsp) | Board linker scripts (MiSTeRocket flat and banked, the Rocket88 Computer's boot RAM, generic ROM), and `r88-bank`, the bank packer |
 | [sdk-glue/](sdk-glue) | The MiSTeRocket SDK converted for the GNU toolchain, with C headers |
-| [tests/](tests) | Encoding tests (gas against r88asm), LLVM MC tests (llvm-mc against gas), ELF conformance tests, link and bank packer tests (programs run on mremu), ROM layout tests (run on the Verilog core), and code generation tests (C programs compiled by Clang or GCC, run on mremu) |
+| [tests/](tests) | Encoding tests (gas against r88asm), LLVM MC tests (llvm-mc against gas), ELF conformance tests, link and bank packer tests (programs run on mremu), ROM layout tests (run on the Verilog core), code generation tests (C programs compiled by Clang or GCC, run on mremu), and C library tests |
 | [scripts/](scripts) | Building the toolchain |
 
 ## Building binutils
@@ -65,6 +67,21 @@ python3 tests/codegen/test_codegen.py --compiler gcc
 ../r88-build/install/bin/r88-elf-gcc -O2 -o prog.elf prog.c
 ```
 The two compilers share the ABI and the runtime; checking that their objects mix freely is M6's ABI matrix.
+
+## The C library
+The C library is [picolibc](https://github.com/picolibc/picolibc), with a Rocket88 port on the `r88` branch of [SlithyMatt/picolibc](https://github.com/SlithyMatt/picolibc). Clone it beside this repository, and build it for each compiler after the compiler (it needs [Meson](https://mesonbuild.com) and Ninja):
+```
+git clone -b r88 https://github.com/SlithyMatt/picolibc.git ../picolibc
+scripts/build-libc.sh clang         # into ../r88-build/llvm/r88-elf
+scripts/build-libc.sh gcc           # into ../r88-build/install/r88-elf
+python3 tests/libc/test_libc.py     # printf, stdio, malloc, setjmp, ..., and the demo
+```
+Both drivers link it, and for the MiSTeRocket board libmisterocket, the SDK, whose headers are `<misterocket/sdk.h>` and the rest. `stdout` goes to the screen's text layer and to mremu's `--semihost` output. `printf` and `scanf` handle integers only, unless the program is compiled and linked with `-DPICOLIBC_FLOAT_PRINTF_SCANF` (float; pass values through `printf_float()`) or `-DPICOLIBC_DOUBLE_PRINTF_SCANF`: the floating-point versions are 25-50 KB. [examples/hello.c](examples/hello.c) is the MiSTeRocket hello demo in C:
+```
+../r88-build/install/bin/r88-elf-gcc -O2 -o hello.elf examples/hello.c
+../r88-build/install/bin/r88-elf-objcopy -O binary hello.elf hello.R88
+../misterocket/emu/mremu hello.R88
+```
 
 ## Banked programs
 A MiSTeRocket program too big for the flat 48 KB is linked with a script the bank packer writes. Give `r88-bank` the same files as ld, in the same order:

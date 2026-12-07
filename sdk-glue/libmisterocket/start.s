@@ -5,6 +5,10 @@
 	.section .text._sdk_start,"ax",@progbits
 	.globl _sdk_start
 	.type _sdk_start, @function
+	.globl _sdk_irq
+	.type _sdk_irq, @function
+	.globl _sdk_nmi
+	.type _sdk_nmi, @function
 
 ; ---------------------------------------------------------------------------
 ; Startup

@@ -42,7 +42,42 @@ SECTIONS
   } > main
 
   .rodata : { *(.rodata .rodata.*) } > main
-  .data : { *(.data .data.*) } > main
+
+  /* Constructors and destructors, together, for crt0 and exit */
+  .init_array :
+  {
+    __preinit_array_start = .;
+    KEEP (*(.preinit_array))
+    __preinit_array_end = .;
+    __init_array_start = .;
+    KEEP (*(SORT_BY_INIT_PRIORITY (.init_array.*)))
+    KEEP (*(.init_array))
+    __init_array_end = .;
+    __fini_array_start = .;
+    KEEP (*(SORT_BY_INIT_PRIORITY (.fini_array.*)))
+    KEEP (*(.fini_array))
+    KEEP (*(.fini_array*))	/* picolibc's atexit handlers: last, so first */
+    __fini_array_end = .;
+  } > main
+
+  /* .data runs here, but is loaded beyond the first 64 KB, where the CPU
+     can't see it (DESIGN.md 11.3): crt0 copies it by DMA, so every start,
+     the OSD Reset's too, gets its initial values */
+  .data :
+  {
+    __data_start = .;
+    *(.data .data.*)
+    __data_end = .;
+  } > main AT > far
+  __data_load = LOADADDR (.data);
+  __data_size = SIZEOF (.data);
+  __data_dma = 1;
+  __data_load_page = __data_load >> 13;
+  __data_start_page = __data_start >> 13;
+
+  /* The heap (malloc): the rest of the image's RAM, up to the code window */
+  __heap_start = __data_end;
+  __heap_end = 0xA000;
 
   .bss (NOLOAD) :
   {
@@ -64,6 +99,10 @@ SECTIONS
   __r4 = 0xFF08;   __r5 = 0xFF0A;   __r6 = 0xFF0C;   __r7 = 0xFF0E;
   __r8 = 0xFF10;   __r9 = 0xFF12;   __r10 = 0xFF14;  __r11 = 0xFF16;
   __r12 = 0xFF18;  __r13 = 0xFF1A;  __r14 = 0xFF1C;  __r15 = 0xFF1E;
+
+  /* What crt0 calls before the constructors to set up the board: nothing,
+     unless a library (libmisterocket) defines it */
+  PROVIDE (__r88_board_init = __r88_board_none);
 
   .comment 0 : { *(.comment) }
   /DISCARD/ : { *(.note.GNU-stack) }
