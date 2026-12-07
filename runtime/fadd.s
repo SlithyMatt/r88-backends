@@ -5,7 +5,7 @@
 ;
 ; a is in BC (bits 15-0) and DD (bits 31-16), b in EE and __r0; the sum
 ; is returned in BC and DD. A, BC, DD, EE, the flags and __r0-__r7 are
-; clobbered, as in any call.
+; clobbered, as in any call. Rounding and packing are fpack.s's.
 ;
 ; The work is done in the caller-saved pseudo-registers. Each operand's
 ; mantissa is kept in 32 bits: the 24 bits of the mantissa (the hidden
@@ -275,62 +275,10 @@ __addsf3:
 	rol A3
 	jmpr .Lnorm
 
-	; Round to nearest, ties to even, on the low byte
 .Lround:
-	lda A0
-	cpa #$80
-	jpnc .Lpack		; below half
-	jpnz .Lup		; above half
-	lda A1
-	lsr a
-	jpnc .Lpack		; a tie, and already even
-.Lup:
-	lda A1
-	add #1
-	sta A1
-	lda A2
-	adcz
-	sta A2
-	lda A3
-	adcz
-	sta A3
-	jpnc .Lpack
-	lda #$80		; 2^24: one more in the exponent
-	sta A3
-	lda EA
-	add #1
-	sta EA
-
-	; sign | (exponent - 1) << 23 + mantissa: the hidden bit adds the
-	; last 1 to the exponent, and a subnormal (exponent 1, no hidden
-	; bit) gets 0. An exponent of 255 is infinity, mantissa 0.
-.Lpack:
-	lda EA
-	dec a
-	lsr a			; C = its low bit
-	sta T
-	ldaz
-	ror a			; that bit, at the top
-	add A3
-	ldc a
-	lda T
-	adcz
-	ora SA
-	ldb a
-	exd
-	ldb A2
-	ldc A1
-	rts
-
+	jmp __r88_sf_round	; fpack.s: round, pack and return
 .Linf:
-	lda #$7F
-	ora SA
-	ldb a
-	ldc #$80
-	exd
-	ldbz
-	ldcz
-	rts
+	jmp __r88_sf_inf
 
 .Lzero:
 	ldbz
@@ -341,12 +289,7 @@ __addsf3:
 	rts
 
 .Lnan:
-	ldb #$7F
-	ldc #$C0
-	exd
-	ldbz
-	ldcz
-	rts
+	jmp __r88_sf_nan
 
 .Lret_a:
 	ldb A3
