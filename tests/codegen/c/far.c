@@ -52,5 +52,13 @@ int main(void) {
   *w = 0xBEEF;
   CHECK(9, (edge & 0x1FFF) == 0x1FFF && *w == 0xBEEF &&
                span[edge - (u32)span] == 0xEF && span[edge + 1 - (u32)span] == 0xBE);
+  /* Each access puts the data window's page back as it found it, even
+     after a value that straddles two pages */
+  volatile u16 *slot6 = (volatile u16 *)0xFE0C;
+  u16 page = *slot6;
+  __far u32 *l = (__far u32 *)(edge - 1);
+  *l = 0x01020304ul;
+  CHECK(10, *slot6 == page && *l == 0x01020304ul && *slot6 == page &&
+                table[three] == 4 && *slot6 == page);
   return failed;
 }

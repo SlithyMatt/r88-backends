@@ -193,8 +193,9 @@ class Tools:
                           os.path.join(RUNTIME, "crt0.s")])
         if rc:
             return None, "crt0.s: " + err
-        # libr88rt: runtime/*.c and *.s, and for Clang, the soft float from
-        # compiler-rt and runtime/clang, as scripts/build-runtime.sh builds it
+        # libr88rt: runtime/*.s (and *.c, if any), and for Clang,
+        # compiler-rt's powers and runtime/clang, as scripts/build-runtime.sh
+        # builds it
         objs = []
         sources = sorted(glob.glob(os.path.join(RUNTIME, "*.c")))
         sources += [s for s in sorted(glob.glob(os.path.join(RUNTIME, "*.s")))

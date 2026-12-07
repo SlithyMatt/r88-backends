@@ -8,7 +8,7 @@ Status: **binutils done** (milestone M2), with the object format and C ABI froze
 |---|---|
 | [docs/](docs) | The design, the ELF definition and the C ABI |
 | [isa/](isa) | `opcodes.tsv`, the one description of the instruction set, made from the rocket88 docs; `gen_binutils.py` and `gen_llvm.py` write binutils' and LLVM's instruction tables from it |
-| [runtime/](runtime) | The C runtime: `crt0.s`, and the helpers the compiler calls (multiply and divide, `memcpy` and friends, `__far` access, hand-written soft float for float and double, shared by both compilers, and for Clang, shifts) |
+| [runtime/](runtime) | The C runtime: `crt0.s`, and the helpers the compilers call, hand-written in assembly and shared by both: multiply and divide, `memcpy` and the string functions (which picolibc leaves to it), `__far` access, frame access, soft float for float and double, and for Clang, shifts and `clz` |
 | [libc/](libc) | What the C library adds for the Rocket88: its standard streams |
 | [examples/](examples) | `hello.c`, the MiSTeRocket hello demo in C |
 | [bsp/](bsp) | Board linker scripts (MiSTeRocket flat and banked, the Rocket88 Computer's boot RAM, generic ROM), and `r88-bank`, the bank packer |

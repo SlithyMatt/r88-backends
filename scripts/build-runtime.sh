@@ -13,7 +13,7 @@
 #
 # The sysroot gets:
 #   lib/crt0.o            startup, from runtime/crt0.s
-#   lib/libr88rt.a        the compiler's helpers (runtime/*.c, *.s), soft
+#   lib/libr88rt.a        the compiler's helpers (runtime/*.s), soft
 #                         float included, and for Clang, __powisf2 and
 #                         __powidf2 from compiler-rt, in ../llvm-project
 #   lib/libmisterocket.a  the MiSTeRocket SDK (sdk-glue/libmisterocket,
@@ -40,6 +40,7 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir "$TMP/rt" "$TMP/sdk"
 SOFT_FLOAT="powisf2 powidf2"
 for src in "$HERE"/runtime/*.c; do
+	[ -e "$src" ] || continue  # (none, now)
 	$CC -Os -ffreestanding -c -o "$TMP/rt/$(basename "$src" .c).o" "$src"
 done
 for src in "$HERE"/runtime/*.s; do
@@ -56,6 +57,7 @@ case "$CC" in
 	done
 	# and what libgcc has that Clang calls: wide shifts, clz
 	for src in "$HERE"/runtime/clang/*.c; do
+		[ -e "$src" ] || continue  # (none, now)
 		$CC -Os -ffreestanding -c -o "$TMP/rt/clang_$(basename "$src" .c).o" "$src"
 	done
 	for src in "$HERE"/runtime/clang/*.s; do
