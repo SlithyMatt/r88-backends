@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""Writes tests/codegen/c/dadd.c, dmul.c, ddiv.c, dcmp.c and dconv.c:
+double +, -, *, /, the comparisons, the conversions to and from integers
+and negation, checked bit for bit.
+
+runtime/dadd.s, dmul.s, ddiv.s, dcmp.s and dconv.s are hand-written, so
+these try their hard cases: operands close in exponent (cancellation, x - x), every
+gap between exponents past the mantissa's width, ties in rounding,
+results that underflow into subnormals or overflow, exact quotients,
+subnormal operands, the specials, and integers of every length. The answers are the host's (Python's
+floats are IEEE doubles, rounding to nearest even). Run it again after
+changing it:
+
+    python3 tests/codegen/tools/gen_double.py
+"""
+
+import math
+import os
+import random
+from fractions import Fraction
+
+from gen_float import bits64, div, from64
+
+C = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "c")
+N = 200
+SIGN = 1 << 63
+MBITS = (1 << 52) - 1
+SPECIALS = [0, SIGN, 0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000000,
+            0x7FEFFFFFFFFFFFFF, 0xFFEFFFFFFFFFFFFF, 0x0010000000000000, 0x8010000000000000,
+            0x000FFFFFFFFFFFFF, 1, SIGN | 1, 0x3FF0000000000000, 0xBFF0000000000000,
+            0x7FF0000000000001, 0xFFF0000100000000]
+
+
+def make(s, e, m):
+    return (s << 63) | (e << 52) | m
+
+
+def operand(rnd):
+    k = rnd.random()
+    if k < 0.1:
+        return make(rnd.randrange(2), 0, rnd.randrange(1, 1 << 52))  # subnormal
+    if k < 0.15:
+        return rnd.choice(SPECIALS)
+    return make(rnd.randrange(2), rnd.randrange(1, 2047), rnd.randrange(1 << 52))
+
+
+def near(rnd, a):
+    """For + and -: the negation, or a small exponent gap"""
+    if rnd.random() < 0.2:
+        return a ^ SIGN
+    e = min(max(((a >> 52) & 0x7FF) - rnd.randrange(-3, 60), 0), 2046)
+    if rnd.random() < 0.7:
+        m = rnd.randrange(1 << 52)
+    else:
+        m = (a & MBITS) ^ rnd.randrange(8)  # ties and near-ties
+    return make(rnd.randrange(2), e, m)
+
+
+def edge(rnd, a, sign):
+    """For * and /: an operand that brings the result near the bottom or
+    the top of the range (SIGN -1 for /, whose exponents subtract), a
+    power of two, or a itself"""
+    ea = (a >> 52) & 0x7FF
+    k = rnd.random()
+    if k < 0.1:
+        return a
+    if k < 0.25:
+        if rnd.random() < 0.5:
+            return make(rnd.randrange(2), rnd.randrange(1, 2047), 0)
+        return bits64(rnd.choice([3.0, 5.0, 7.0, 10.0, 0.1, 1.5]))
+    target = rnd.choice([rnd.randrange(-1080, -1000), rnd.randrange(1000, 1030)])
+    eb = min(max(sign * (target - (ea - 1023)) + 1023, 0), 2046)
+    return make(rnd.randrange(2), eb, rnd.randrange(1 << 52))
+
+
+def ulp_fraction(q):
+    """Where the exact value q falls between two doubles, in units of the
+    last place (subnormals' too): its fractional part"""
+    q = abs(q)
+    e = q.numerator.bit_length() - q.denominator.bit_length()
+    while Fraction(2) ** e > q:
+        e -= 1
+    while Fraction(2) ** (e + 1) <= q:
+        e += 1
+    scaled = q / Fraction(2) ** (max(e, -1022) - 52)
+    return scaled - math.floor(scaled)
+
+
+def short(rnd, bits):
+    """A mantissa with BITS significant bits (the hidden one too), then zeros"""
+    return (rnd.randrange(1 << (bits - 1), 1 << bits) << (53 - bits)) & MBITS
+
+
+def near_ties(seed, op, sign, n):
+    """Operands whose exact result is just above a tie: only a sticky bit
+    tells it from one. Normal and subnormal results, and some from short
+    mantissas, whose products' and quotients' low bits are few, so that
+    one bit decides."""
+    rnd = random.Random(seed)
+    out = []
+    while len(out) < n:
+        a = make(rnd.randrange(2), rnd.randrange(900, 1150), short(rnd, rnd.choice([31, 32, 53])))
+        target = rnd.choice([rnd.randrange(-1080, -1023), rnd.randrange(-20, 20)])
+        eb = sign * (target - (((a >> 52) & 0x7FF) - 1023)) + 1023
+        if not 1 <= eb <= 2046:
+            continue
+        b = make(rnd.randrange(2), eb, short(rnd, rnd.choice([31, 32, 53])))
+        x, y = Fraction(from64(a)), Fraction(from64(b))
+        f = ulp_fraction(x * y if op == "*" else x / y)
+        if Fraction(1, 2) < f < Fraction(1, 2) + Fraction(1, 256):
+            out.append((a, b))
+    return out
+
+
+def add(x, y):
+    if math.isinf(x) and math.isinf(y) and x != y:
+        return math.nan
+    return x + y
+
+
+def mul(x, y):
+    if (math.isinf(x) and y == 0) or (math.isinf(y) and x == 0):
+        return math.nan
+    return x * y
+
+
+def quotient(x, y):
+    if math.isnan(x) or math.isnan(y) or (math.isinf(x) and math.isinf(y)):
+        return math.nan
+    return div(x, y)
+
+
+def rows(seed, partner):
+    rnd = random.Random(seed)
+    out = [(a, b) for a in SPECIALS[:7] for b in SPECIALS[:7]]
+    while len(out) < N:
+        a = operand(rnd)
+        out.append((a, partner(rnd, a) if rnd.random() < 0.6 else operand(rnd)))
+    return out
+
+
+HEAD = """/* double %s (runtime/%s), checked bit for bit against answers the
+   host computed: %s. Generated by tests/codegen/tools/gen_double.py:
+   don't edit, run it again. main returns 0, or the number of the first
+   table row that failed (1 for the first). */
+
+typedef unsigned long long u64;
+
+"""
+
+SAME = """static int is_nan(u64 b) { return (b & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull; }
+
+/* Equal bits, or both NaN (any NaN) */
+static int same(u64 b, u64 want) { return b == want || (is_nan(b) && is_nan(want)); }
+
+typedef union {
+	double d;
+	u64 b;
+} du;
+
+"""
+
+
+def write(name, what, src, about, cols, table, body):
+    with open(os.path.join(C, name), "w") as f:
+        f.write(HEAD % (what, src, about))
+        f.write("/* %s */\nstatic const u64 t[][%d] = {\n" % (", ".join(cols), len(cols)))
+        for row in table:
+            f.write("\t{%s},\n" % ", ".join("0x%016Xull" % x for x in row))
+        f.write("};\n\n" + SAME + body)
+
+
+def main():
+    write("dadd.c", "+ and -", "dadd.s",
+          "cancellation, rounding ties, subnormals,\n   overflow and the specials",
+          ["a", "b", "a + b", "a - b"],
+          [(a, b, bits64(add(from64(a), from64(b))), bits64(add(from64(a), -from64(b))))
+           for a, b in rows(88, near)],
+          """int main(void)
+{
+	unsigned i;
+	for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+		volatile du a, b;
+		du s, d;
+		a.b = t[i][0];
+		b.b = t[i][1];
+		s.d = a.d + b.d;
+		d.d = a.d - b.d;
+		if (!same(s.b, t[i][2]) || !same(d.b, t[i][3]))
+			return i + 1;
+	}
+	return 0;
+}
+""")
+
+    binop("dmul.c", "*", "dmul.s",
+          "products that underflow into subnormals\n   or to zero, or overflow, exact ones, subnormals and the specials",
+          "a * b", mul, rows(89, lambda rnd, a: edge(rnd, a, 1)) + near_ties(93, "*", 1, 40))
+    binop("ddiv.c", "/", "ddiv.s",
+          "quotients that underflow into subnormals\n   or to zero, or overflow, exact ones, subnormals and the specials",
+          "a / b", quotient, rows(90, lambda rnd, a: edge(rnd, a, -1)) + near_ties(94, "/", -1, 40))
+    write("dcmp.c", "comparisons", "dcmp.s",
+          "equal, close and opposite operands, the\n   zeros, subnormals and NaNs",
+          ["a", "b", "bit 0 <, 1 <=, 2 ==, 3 !=, 4 >, 5 >=, 6 unordered"],
+          [(a, b, compares(from64(a), from64(b))) for a, b in rows(91, close) +
+           [(x, y) for x in SPECIALS[-2:] for y in (0, 0x3FF0000000000000, x)] +
+           [(y, x) for x in SPECIALS[-2:] for y in (0, 0x3FF0000000000000)]],
+          """int main(void)
+{
+	unsigned i;
+	for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+		volatile du a, b;
+		unsigned c;
+		a.b = t[i][0];
+		b.b = t[i][1];
+		c = (a.d < b.d) | (a.d <= b.d) << 1 | (a.d == b.d) << 2 |
+		    (a.d != b.d) << 3 | (a.d > b.d) << 4 | (a.d >= b.d) << 5 |
+		    __builtin_isunordered(a.d, b.d) << 6;
+		if (c != t[i][2])
+			return i + 1;
+	}
+	return 0;
+}
+""")
+    conversions()
+
+
+def integer(rnd, bits, signed):
+    """A value of a random length, with runs of 1s for carries, and ties
+    in rounding to 53 bits"""
+    n = rnd.randrange(1, bits + 1)
+    v = rnd.randrange(1 << n) | (1 << (n - 1))
+    if rnd.random() < 0.3:  # a tie, or near one, in the bits below 53
+        sh = max(n - 54, 0)
+        v = (v >> sh << sh) | (1 << sh >> 1) | (rnd.randrange(1 << max(sh - 1, 0)) if rnd.random() < 0.3 else 0)
+    if rnd.random() < 0.2:
+        v |= (1 << n) - 1 - ((1 << rnd.randrange(n)) - 1)  # 1s at the top: carries out
+    v &= (1 << bits) - 1
+    if signed:
+        v -= (1 << bits) if v >> (bits - 1) else 0
+    return v
+
+
+def in_range(rnd, lo, hi):
+    """A double in [lo, hi), as bits: any exponent that fits, or a fraction"""
+    while True:
+        if rnd.random() < 0.15:
+            x = rnd.uniform(-4, 4)
+        else:
+            e = rnd.randrange(-10, int(math.log2(max(abs(lo), hi))) + 1)
+            x = math.copysign(rnd.uniform(1, 2) * 2.0 ** e, rnd.choice([-1, 1]))
+        if lo <= x < hi:
+            return bits64(x)
+
+
+def signed(v, bits):
+    return v - (1 << bits) if v >> (bits - 1) else v
+
+
+def conversions():
+    rnd = random.Random(92)
+    m64 = (1 << 64) - 1
+    out = []
+    w = out.append
+    w("""/* double conversions and negation (runtime/dconv.s), checked bit for bit
+   against answers the host computed: integers of every length to double
+   (with rounding ties and carries), double to integers (in range: out of
+   range is undefined in C), and -x (also by calling __negdf2, which the
+   compilers don't). Generated by tests/codegen/tools/gen_double.py: don't
+   edit, run it again. main returns 0, or the number of the first table row
+   that failed (1 for the first) plus 100 times the table's number. */
+
+typedef unsigned long long u64;
+
+""")
+    w(SAME)
+    w("double __negdf2(double);\n\n")
+    w("/* 1: x, -x */\nstatic const u64 t1[][2] = {\n")
+    for b in SPECIALS + [operand(rnd) for _ in range(30)]:
+        w("\t{0x%016Xull, 0x%016Xull},\n" % (b, b ^ SIGN))
+    w("};\n")
+    w("/* 2: x (32 bits), (double)(long)x, (double)(unsigned long)x */\nstatic const u64 t2[][3] = {\n")
+    for v in [0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x00FFFFFF] + \
+            [integer(rnd, 32, False) for _ in range(40)]:
+        w("\t{0x%016Xull, 0x%016Xull, 0x%016Xull},\n" %
+          (v, bits64(float(signed(v, 32))), bits64(float(v))))
+    w("};\n")
+    w("/* 3: x (64 bits), (double)(long long)x, (double)(unsigned long long)x */\n"
+      "static const u64 t3[][3] = {\n")
+    sticky = [(rnd.randrange(1 << 52, 1 << 53) << 11) | (1 << 10) | (1 << rnd.randrange(3))
+              for _ in range(12)]
+    for v in [0, 1, (1 << 63) - 1, 1 << 63, m64, (1 << 53) + 1, (1 << 53) + 3, (1 << 54) - 1] + \
+            sticky + [integer(rnd, 64, False) for _ in range(60)]:
+        w("\t{0x%016Xull, 0x%016Xull, 0x%016Xull},\n" %
+          (v, bits64(float(signed(v, 64))), bits64(float(v))))
+    w("};\n")
+    w("/* 4: x, (long)x (|x| < 2^31), (unsigned long)x (0 <= x < 2^32), and which\n"
+      "   apply: bit 0, bit 1 */\nstatic const u64 t4[][4] = {\n")
+    rows = [bits64(v) for v in (0.0, -0.0, 0.5, -0.99, 1.0, -1.0, 2.0 ** 31 - 0.5, -(2.0 ** 31),
+                                -(2.0 ** 31) - 0.5, 2.0 ** 32 - 0.25, 123456.789, 5e-324)]
+    rows += [in_range(rnd, -(2.0 ** 31), 2.0 ** 32) for _ in range(40)]
+    for b in rows:
+        t = math.trunc(from64(b))
+        ok = (1 if -(2 ** 31) <= t < 2 ** 31 else 0) | (2 if 0 <= t < 2 ** 32 else 0)
+        w("\t{0x%016Xull, 0x%016Xull, 0x%016Xull, %d},\n" % (b, t & m64, t & m64, ok))
+    w("};\n")
+    w("/* 5: x, (long long)x (|x| < 2^63) and (unsigned long long)x (0 <= x <\n"
+      "   2^64), and which apply */\nstatic const u64 t5[][4] = {\n")
+    rows = [bits64(v) for v in (0.0, -0.75, 1.0, -(2.0 ** 63), 2.0 ** 63 - 1024,
+                                2.0 ** 64 - 2048, 2.0 ** 52 + 1, 2.0 ** 53 + 2, -(2.0 ** 62) - 2048)]
+    rows += [in_range(rnd, -(2.0 ** 63), 2.0 ** 64) for _ in range(40)]
+    for b in rows:
+        t = math.trunc(from64(b))
+        ok = (1 if -(2 ** 63) <= t < 2 ** 63 else 0) | (2 if 0 <= t < 2 ** 64 else 0)
+        w("\t{0x%016Xull, 0x%016Xull, 0x%016Xull, %d},\n" % (b, t & m64, t & m64, ok))
+    w("};\n")
+    w("/* 6: x (an int), (double)x, (double)(unsigned)x */\nstatic const u64 t6[][3] = {\n")
+    for v in [0, 1, -1, 32767, -32768] + [rnd.randrange(-32768, 32768) for _ in range(15)]:
+        w("\t{%dull, 0x%016Xull, 0x%016Xull},\n" % (v & 0xFFFF, bits64(float(v)), bits64(float(v & 0xFFFF))))
+    w("};\n")
+    w("""
+#define ROWS(t) (sizeof t / sizeof t[0])
+
+int main(void)
+{
+	unsigned i;
+	for (i = 0; i < ROWS(t1); i++) {
+		volatile du x;
+		du n;
+		x.b = t1[i][0];
+		n.d = -x.d;
+		if (!same(n.b, t1[i][1]))
+			return 100 + i + 1;
+		n.d = __negdf2(x.d);
+		if (!same(n.b, t1[i][1]))
+			return 100 + i + 1;
+	}
+	for (i = 0; i < ROWS(t2); i++) {
+		volatile unsigned long x = t2[i][0];
+		du s, u;
+		s.d = (double)(long)x;
+		u.d = (double)x;
+		if (s.b != t2[i][1] || u.b != t2[i][2])
+			return 200 + i + 1;
+	}
+	for (i = 0; i < ROWS(t3); i++) {
+		volatile u64 x = t3[i][0];
+		du s, u;
+		s.d = (double)(long long)x;
+		u.d = (double)x;
+		if (s.b != t3[i][1] || u.b != t3[i][2])
+			return 300 + i + 1;
+	}
+	for (i = 0; i < ROWS(t4); i++) {
+		volatile du x;
+		x.b = t4[i][0];
+		if ((t4[i][3] & 1) && (unsigned long)(long)x.d != (unsigned long)t4[i][1])
+			return 400 + i + 1;
+		if ((t4[i][3] & 2) && (unsigned long)x.d != (unsigned long)t4[i][2])
+			return 400 + i + 1;
+	}
+	for (i = 0; i < ROWS(t5); i++) {
+		volatile du x;
+		x.b = t5[i][0];
+		if ((t5[i][3] & 1) && (u64)(long long)x.d != t5[i][1])
+			return 500 + i + 1;
+		if ((t5[i][3] & 2) && (u64)x.d != t5[i][2])
+			return 500 + i + 1;
+	}
+	for (i = 0; i < ROWS(t6); i++) {
+		volatile unsigned x = (unsigned)t6[i][0];
+		du s, u;
+		s.d = (int)x;
+		u.d = x;
+		if (s.b != t6[i][1] || u.b != t6[i][2])
+			return 600 + i + 1;
+	}
+	return 0;
+}
+""")
+    with open(os.path.join(C, "dconv.c"), "w") as f:
+        f.write("".join(out))
+
+
+def close(rnd, a):
+    """For the comparisons: a itself, its negation, or near it"""
+    k = rnd.random()
+    if k < 0.2:
+        return a
+    if k < 0.3:
+        return a ^ SIGN
+    if k < 0.5:
+        return a ^ rnd.randrange(1, 8)
+    return near(rnd, a)
+
+
+def compares(x, y):
+    r = [x < y, x <= y, x == y, x != y, x > y, x >= y, math.isnan(x) or math.isnan(y)]
+    return sum(int(v) << i for i, v in enumerate(r))
+
+
+def binop(name, op, src, about, col, fn, table):
+    write(name, op, src, about, ["a", "b", col],
+          [(a, b, bits64(fn(from64(a), from64(b)))) for a, b in table],
+          """int main(void)
+{
+	unsigned i;
+	for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+		volatile du a, b;
+		du r;
+		a.b = t[i][0];
+		b.b = t[i][1];
+		r.d = a.d %s b.d;
+		if (!same(r.b, t[i][2]))
+			return i + 1;
+	}
+	return 0;
+}
+""" % op)
+
+
+if __name__ == "__main__":
+    main()

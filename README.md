@@ -8,7 +8,7 @@ Status: **binutils done** (milestone M2), with the object format and C ABI froze
 |---|---|
 | [docs/](docs) | The design, the ELF definition and the C ABI |
 | [isa/](isa) | `opcodes.tsv`, the one description of the instruction set, made from the rocket88 docs; `gen_binutils.py` and `gen_llvm.py` write binutils' and LLVM's instruction tables from it |
-| [runtime/](runtime) | The C runtime: `crt0.s`, and the helpers the compiler calls (multiply and divide, `memcpy` and friends, `__far` access, hand-written soft float (all of float so far), and for Clang, shifts and the rest of soft float from compiler-rt) |
+| [runtime/](runtime) | The C runtime: `crt0.s`, and the helpers the compiler calls (multiply and divide, `memcpy` and friends, `__far` access, hand-written soft float for float and double, shared by both compilers, and for Clang, shifts) |
 | [libc/](libc) | What the C library adds for the Rocket88: its standard streams |
 | [examples/](examples) | `hello.c`, the MiSTeRocket hello demo in C |
 | [bsp/](bsp) | Board linker scripts (MiSTeRocket flat and banked, the Rocket88 Computer's boot RAM, generic ROM), and `r88-bank`, the bank packer |
@@ -82,9 +82,6 @@ Both drivers link it, and for the MiSTeRocket board libmisterocket, the SDK, who
 ../r88-build/install/bin/r88-elf-objcopy -O binary hello.elf hello.R88
 ../misterocket/emu/mremu hello.R88
 ```
-
-### Known limitations
-- **Clang: no `double` in practice.** `double` is 64-bit and compiles, but Clang's double routines (compiler-rt's `__adddf3`, `__muldf3` and `__divdf3`, 9-12 KB each) are bigger than an 8 KB code bank, so a program that uses `double` doesn't link. Use `float` (recommended for both compilers anyway; `-Wdouble-promotion` catches accidental promotion), or GCC, whose libgcc routines fit. Hand-written soft float will lift this.
 
 ## Building on Windows
 binutils, GCC and picolibc build on Windows in an [MSYS2](https://www.msys2.org) UCRT64 shell (`winget install MSYS2.MSYS2`), which has the tools they need:

@@ -63,11 +63,6 @@ UNSUPPORTED = {"int32plus", "int32", "int128", "ptr32plus", "size32plus", "lp64"
 # msp430), alignment 1 (pdp11), no I/O (freestanding)
 LIKE = ("avr", "msp430", "pdp11", "freestanding", "size20plus", "size32plus")
 STACK = 4096  # Stack bytes a test may need
-# Programs of tests/codegen/c too big to link with Clang: compiler-rt's
-# double routines are more than a main code bank holds (__divdf3 alone is
-# 13.6 KB, and GCC compiles the same source no smaller; libgcc's soft-fp
-# is smaller), until the hand-written ones (DESIGN.md 11.1)
-TOO_BIG_WITH_CLANG = {"double.c"}
 # The options tests add that mean something to Clang
 CLANG_FLAGS = {"-fwrapv", "-fno-strict-aliasing", "-fno-inline", "-ffast-math",
                "-fgnu89-inline", "-fno-trapping-math", "-fomit-frame-pointer",
@@ -402,7 +397,7 @@ def main():
     ap.add_argument("--update", action="store_true")
     ap.add_argument("-v", action="store_true", help="show each failure's reason")
     ap.add_argument("only", nargs="*",
-                    help="run just these torture tests (e.g. pr31448-2.c), at every level")
+                    help="run just these tests (e.g. pr31448-2.c, or c/'s float.c), at every level")
     args = ap.parse_args()
     t = Tools(args)
     if not os.path.exists(t.emu):
@@ -416,12 +411,14 @@ def main():
 
     torture = os.path.join(args.gcc, "gcc", "testsuite", "gcc.c-torture", "execute")
     jobs = []  # (name, level, src, flags)
-    for src in [] if args.only else sorted(glob.glob(os.path.join(HERE, "c", "*.c"))):
-        if not t.gcc and os.path.basename(src) in TOO_BIG_WITH_CLANG:
+    own_only = [n for n in args.only if os.path.exists(os.path.join(HERE, "c", n))]
+    args.only = [n for n in args.only if n not in own_only]
+    for src in sorted(glob.glob(os.path.join(HERE, "c", "*.c"))):
+        if (own_only or args.only) and os.path.basename(src) not in own_only:
             continue
         for level in LEVELS:
             jobs.append(("c/" + os.path.basename(src), level, src, []))
-    if args.only:
+    if args.only or own_only:
         wanted = {name: LEVELS for name in args.only}
     elif args.survey:
         wanted = {os.path.basename(s): LEVELS
@@ -451,7 +448,7 @@ def main():
         for f in concurrent.futures.as_completed(futures):
             results[futures[f]] = f.result()
 
-    for what in ([] if args.only else banked(t, rt, work)):
+    for what in ([] if args.only or own_only else banked(t, rt, work)):
         results[("banked", what)] = "fail"
     failed = sorted(k for k, v in results.items() if v != "pass")
     own = [k for k in failed if not is_torture(k[0])]

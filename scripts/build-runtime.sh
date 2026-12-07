@@ -13,9 +13,9 @@
 #
 # The sysroot gets:
 #   lib/crt0.o            startup, from runtime/crt0.s
-#   lib/libr88rt.a        the compiler's helpers (runtime/*.c, *.s), and
-#                         for Clang, soft float from compiler-rt, in
-#                         ../llvm-project
+#   lib/libr88rt.a        the compiler's helpers (runtime/*.c, *.s), soft
+#                         float included, and for Clang, __powisf2 and
+#                         __powidf2 from compiler-rt, in ../llvm-project
 #   lib/libmisterocket.a  the MiSTeRocket SDK (sdk-glue/libmisterocket,
 #                         its C wrappers and the C glue, sdk-glue/glue)
 #   include/misterocket/  its C headers
@@ -38,10 +38,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 "$TOOLS/r88-elf-as" -o "$SYSROOT/lib/crt0.o" "$HERE/runtime/crt0.s"
 mkdir "$TMP/rt" "$TMP/sdk"
-SOFT_FLOAT="powisf2
-	adddf3 subdf3 muldf3 divdf3 negdf2 comparedf2 powidf2
-	fixdfsi fixunsdfsi fixdfdi fixunsdfdi
-	floatsidf floatunsidf floatdidf floatundidf fp_mode"
+SOFT_FLOAT="powisf2 powidf2"
 for src in "$HERE"/runtime/*.c; do
 	$CC -Os -ffreestanding -c -o "$TMP/rt/$(basename "$src" .c).o" "$src"
 done
@@ -49,8 +46,8 @@ for src in "$HERE"/runtime/*.s; do
 	[ "$(basename "$src")" = crt0.s ] && continue
 	"$TOOLS/r88-elf-as" -o "$TMP/rt/$(basename "$src" .s).o" "$src"
 done
-# Clang's soft float: compiler-rt's routines, which have libgcc's names
-# (GCC has libgcc's own), and runtime/clang
+# For Clang, what libgcc has: compiler-rt's powers (GCC has libgcc2's),
+# and runtime/clang
 case "$CC" in
 *clang*)
 	BUILTINS=$WS/llvm-project/compiler-rt/lib/builtins
