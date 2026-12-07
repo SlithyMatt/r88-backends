@@ -2,7 +2,7 @@
 
 Compiler toolchain support for the [ROCKET88](https://github.com/SlithyMatt/rocket88) 8-bit CPU: a GNU binutils port, a GCC backend, a Clang/LLVM backend, and the shared pieces both depend on (ABI, ELF definitions, runtime library, C library port, linker scripts and an instruction-set simulator for testing).
 
-Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, and **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included. There is no C library yet (M5), and no floating point. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
+Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included, and **GCC compiles C** (M4): the same tests and programs pass with `r88-elf-gcc`. There is no C library yet (M5); GCC has software floating point (libgcc's), Clang none yet. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
 
 | Path | |
 |---|---|
@@ -11,7 +11,7 @@ Status: **binutils done** (milestone M2), with the object format and C ABI froze
 | [runtime/](runtime) | The C runtime: `crt0.s`, and the helpers the compiler calls (multiply and divide, `memcpy` and friends, `__far` access) |
 | [bsp/](bsp) | Board linker scripts (MiSTeRocket flat and banked, the Rocket88 Computer's boot RAM, generic ROM), and `r88-bank`, the bank packer |
 | [sdk-glue/](sdk-glue) | The MiSTeRocket SDK converted for the GNU toolchain, with C headers |
-| [tests/](tests) | Encoding tests (gas against r88asm), LLVM MC tests (llvm-mc against gas), ELF conformance tests, link and bank packer tests (programs run on mremu), ROM layout tests (run on the Verilog core), and code generation tests (C programs compiled by Clang, run on mremu) |
+| [tests/](tests) | Encoding tests (gas against r88asm), LLVM MC tests (llvm-mc against gas), ELF conformance tests, link and bank packer tests (programs run on mremu), ROM layout tests (run on the Verilog core), and code generation tests (C programs compiled by Clang or GCC, run on mremu) |
 | [scripts/](scripts) | Building the toolchain |
 
 ## Building binutils
@@ -51,7 +51,20 @@ The code generation tests run C programs from `tests/codegen/c`, a generated ban
 git clone --depth 1 --filter=blob:none --sparse https://github.com/gcc-mirror/gcc.git ../gcc
 git -C ../gcc sparse-checkout set gcc/testsuite/gcc.c-torture
 ```
-`--survey` runs all of them and counts what fails and why, `--survey --update` rewrites `torture.txt`, and naming tests (`test_codegen.py pr31448-2.c`) runs only those.
+`--survey` runs all of them and counts what fails and why, `--survey --update` rewrites `torture.txt`, and naming tests (`test_codegen.py pr31448-2.c`) runs only those. A checkout of the GCC fork (below) has the torture tests too. `--compiler gcc` runs the same tests with `r88-elf-gcc`.
+
+## Building GCC
+The GCC backend is on the `r88` branch of [SlithyMatt/gcc](https://github.com/SlithyMatt/gcc), based on GCC 16.2. Clone it beside this repository. Building needs binutils (above), and GMP, MPFR and MPC (`brew install gmp mpfr libmpc`, or your system's packages; the script finds Homebrew's).
+```
+git clone -b r88 --filter=blob:none https://github.com/SlithyMatt/gcc.git ../gcc
+scripts/build-gcc.sh                # installs r88-elf-gcc and libgcc in ../r88-build/install, and the runtime
+python3 tests/codegen/test_codegen.py --compiler gcc
+```
+`r88-elf-gcc` compiles C only. It takes the same `-mboard=`, defines the same board macros, and has the same `fixed` and `bank(P)` attributes and `__far` as Clang. It links through `bsp/r88-ld` (installed as `r88-elf/bin/r88-ld`), which runs `r88-bank` and then `r88-elf-ld`, so banked programs need nothing more:
+```
+../r88-build/install/bin/r88-elf-gcc -O2 -o prog.elf prog.c
+```
+The two compilers share the ABI and the runtime; checking that their objects mix freely is M6's ABI matrix.
 
 ## Banked programs
 A MiSTeRocket program too big for the flat 48 KB is linked with a script the bank packer writes. Give `r88-bank` the same files as ld, in the same order:

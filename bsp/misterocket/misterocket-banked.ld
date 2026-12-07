@@ -24,6 +24,7 @@ MEMORY
 {
   main (rwx) : ORIGIN = 0x0000, LENGTH = 0xA000
   ram (rw)   : ORIGIN = 0xE000, LENGTH = 0x1E00
+  far (rw)   : ORIGIN = @R88_FAR@, LENGTH = 0x2000000 - @R88_FAR@
 }
 
 SECTIONS
@@ -49,6 +50,11 @@ SECTIONS
     *(.bss .bss.*) *(COMMON)
     __bss_end = .;
   } > ram
+
+  /* Far data (DESIGN.md 7.3), at linear addresses from the first page
+     after the code banks, which r88-bank puts in for @R88_FAR@ */
+  .far.rodata : { *(.far.rodata .far.rodata.*) } > far
+  .far.data : { *(.far.data .far.data.*) } > far
 
   /* The stack starts at $FE00 and grows down into what .bss leaves.  */
   __stack = 0xFE00;

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Build and install r88-elf-gcc (C only) and libgcc from the gcc fork's r88
+# branch, then the runtime (libr88rt, crt0, bsp/) in its tool directory.
+#
+#   scripts/build-gcc.sh [SOURCE [PREFIX]]
+#
+# SOURCE: the gcc checkout (default: ../gcc beside this repository).
+# PREFIX: where to install (default: ../r88-build/install), which must hold
+# the binutils already (scripts/build-binutils.sh). The build directory is
+# ../r88-build/gcc. GMP, MPFR and MPC come from Homebrew if it has them.
+# The manuals aren't built, so texinfo isn't needed.
+set -e
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+SRC=$(cd "${1:-$HERE/../gcc}" && pwd)
+PREFIX=${2:-$HERE/../r88-build/install}
+BUILD=$HERE/../r88-build/gcc
+JOBS=4  # each compile of GCC's own sources can take a few GB
+mkdir -p "$BUILD"
+PREFIX=$(cd "$PREFIX" && pwd)
+if [ ! -x "$PREFIX/bin/r88-elf-as" ]; then
+	echo "no binutils in $PREFIX: run scripts/build-binutils.sh first" >&2
+	exit 1
+fi
+LIBS=
+if command -v brew >/dev/null 2>&1; then
+	for lib in gmp:gmp mpfr:mpfr mpc:libmpc; do
+		dir=$(brew --prefix "${lib#*:}" 2>/dev/null) && LIBS="$LIBS --with-${lib%%:*}=$dir"
+	done
+fi
+cd "$BUILD"
+if [ ! -f config.status ]; then
+	"$SRC/configure" --target=r88-elf --prefix="$PREFIX" --enable-languages=c \
+		--disable-nls --disable-shared --disable-threads --disable-libssp \
+		--disable-libquadmath --disable-libgomp --disable-libatomic \
+		--disable-lto --disable-multilib --without-headers --with-newlib \
+		--with-as="$PREFIX/bin/r88-elf-as" --with-ld="$PREFIX/bin/r88-elf-ld" \
+		$LIBS MAKEINFO=true
+fi
+make -j"$JOBS" MAKEINFO=true all-gcc all-target-libgcc
+make MAKEINFO=true install-gcc install-target-libgcc
+R88_CC="$PREFIX/bin/r88-elf-gcc" "$HERE/scripts/build-runtime.sh" "$PREFIX/r88-elf"
+echo "Installed in $PREFIX/bin: add it to PATH"

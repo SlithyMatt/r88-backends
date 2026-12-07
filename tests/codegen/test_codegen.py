@@ -2,7 +2,9 @@
 """Code generation tests: compile C programs with Clang, link them with the
 Clang driver (which runs r88-bank and r88-elf-ld) against a sysroot of the
 runtime (runtime/) and bsp/, and run them on mremu with --semihost. A
-program passes when it exits with code 0.
+program passes when it exits with code 0. With --compiler gcc it is the
+same with r88-elf-gcc, which links through bsp/r88-ld; the runtime is then
+built with GCC too.
 
 The programs are tests/codegen/c/*.c, and the GCC torture tests
 (gcc.c-torture/execute) named in tests/codegen/torture.txt, each at the
@@ -10,14 +12,15 @@ optimization levels on its line there. Then a generated C program too big
 for the flat layout, which r88-bank (bsp/) spreads over code banks.
 
     python3 tests/codegen/test_codegen.py [--llvm DIR] [--tools DIR]
-        [--misterocket DIR] [--gcc DIR] [-j N]
+        [--misterocket DIR] [--gcc DIR] [--compiler gcc [--install DIR]] [-j N]
     python3 tests/codegen/test_codegen.py --survey [--update] [...]
 
 --survey runs every torture test at -O0 and -O2 and counts the outcomes;
 --update then rewrites torture.txt with the ones that pass. --llvm is
 LLVM's build directory (default ../r88-build/llvm), --tools binutils' as
 for tests/encoding/test_encoding.py, --gcc a GCC source tree (default
-../gcc; a sparse checkout of gcc/testsuite/gcc.c-torture is enough).
+../gcc; a sparse checkout of gcc/testsuite/gcc.c-torture is enough),
+--install where r88-elf-gcc is installed (default ../r88-build/install).
 """
 
 import argparse
@@ -43,7 +46,7 @@ EOT = "\x04"  # what a test build's exit() writes first (runtime/crt0.s)
 # How the torture tests are compiled: as GCC's harness does, in the
 # default C (gnu17) with warnings off, and with the old C that GCC accepts
 # with -fpermissive (implicit declarations, implicit int) taken as warnings
-TORTURE_FLAGS = ["-w", "-DSTACK_SIZE=%d" % 4096,
+TORTURE_FLAGS = ["-w", "-std=gnu17", "-DSTACK_SIZE=%d" % 4096,
                  "-Wno-error=implicit-function-declaration", "-Wno-error=implicit-int",
                  "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types",
                  "-Wno-error=return-mismatch", "-Wno-error=deprecated-non-prototype",
@@ -60,6 +63,9 @@ UNSUPPORTED = {"int32plus", "int32", "int128", "ptr32plus", "size32plus", "lp64"
 # msp430), alignment 1 (pdp11), no I/O (freestanding)
 LIKE = ("avr", "msp430", "pdp11", "freestanding", "size20plus", "size32plus")
 STACK = 4096  # Stack bytes a test may need
+# Tests in torture.txt that call the C library with GCC, where Clang
+# optimizes the call away: skipped with GCC until the C library (M5)
+NEEDS_LIBC_WITH_GCC = {"20071120-1.c"}  # malloc
 # The options tests add that mean something to Clang
 CLANG_FLAGS = {"-fwrapv", "-fno-strict-aliasing", "-fno-inline", "-ffast-math",
                "-fgnu89-inline", "-fno-trapping-math", "-fomit-frame-pointer",
@@ -148,7 +154,11 @@ class Tools:
         def pick(installed, built):
             a, b = os.path.join(args.tools, installed), os.path.join(args.tools, built)
             return a if os.path.exists(a) else b
-        self.clang = os.path.join(args.llvm, "bin", "clang")
+        self.gcc = args.compiler == "gcc"
+        if self.gcc:
+            self.cc = [os.path.join(args.install, "bin", "r88-elf-gcc")]
+        else:
+            self.cc = [os.path.join(args.llvm, "bin", "clang"), "--target=r88"]
         self.as_ = pick("r88-elf-as", "gas/as-new")
         self.ld = pick("r88-elf-ld", "ld/ld-new")
         self.ar = pick("r88-elf-ar", "binutils/ar")
@@ -165,6 +175,8 @@ class Tools:
             os.makedirs(os.path.join(sysroot, d))
         os.symlink(os.path.join(REPO, "bsp"), os.path.join(sysroot, "lib", "bsp"))
         os.symlink(os.path.abspath(self.ld), os.path.join(sysroot, "bin", "r88-elf-ld"))
+        os.symlink(os.path.join(REPO, "bsp", "r88-ld"), os.path.join(sysroot, "bin", "r88-ld"))
+        os.environ["R88_LD"] = os.path.abspath(self.ld)  # for r88-ld
         crt0 = os.path.join(sysroot, "lib", "crt0.o")
         rc, _, err = run([self.as_, "--defsym", "__r88_test=1", "-o", crt0,
                           os.path.join(RUNTIME, "crt0.s")])
@@ -173,8 +185,7 @@ class Tools:
         objs = []
         for src in sorted(glob.glob(os.path.join(RUNTIME, "*.c"))):
             o = os.path.join(work, os.path.basename(src)[:-2] + ".o")
-            rc, _, err = run([self.clang, "--target=r88", "-Os", "-ffreestanding",
-                              "-c", "-o", o, src])
+            rc, _, err = run(self.cc + ["-Os", "-ffreestanding", "-c", "-o", o, src])
             if rc:
                 return None, "%s: %s" % (os.path.basename(src), err[-300:])
             objs.append(o)
@@ -186,8 +197,13 @@ class Tools:
 
     def link(self, sysroot, obj, elf):
         """Link with the driver; its exit code and errors"""
-        rc, _, err = run([self.clang, "--target=r88", "--sysroot=" + sysroot,
-                          "-o", elf, obj])
+        if self.gcc:
+            # -B: crt0.o and libr88rt.a from the sysroot, and r88-ld
+            lib, bin_ = os.path.join(sysroot, "lib"), os.path.join(sysroot, "bin")
+            cmd = self.cc + ["-B" + lib + "/", "-B" + bin_ + "/", "-L" + lib]
+        else:
+            cmd = self.cc + ["--sysroot=" + sysroot]
+        rc, _, err = run(cmd + ["-o", elf, obj])
         return rc, err
 
     def build_and_run(self, rt, work, src, level, flags):
@@ -195,8 +211,7 @@ class Tools:
         "pass", or what went wrong."""
         name = "%s%s" % (os.path.basename(src)[:-2], level)
         base = os.path.join(work, name)
-        rc, _, err = run([self.clang, "--target=r88", level, "-c", "-o", base + ".o", src]
-                         + flags)
+        rc, _, err = run(self.cc + [level, "-c", "-o", base + ".o", src] + flags)
         if rc is None or rc:
             return "compile: " + first_error(err)
         rc, err = self.link(rt, base + ".o", base + ".elf")
@@ -253,7 +268,7 @@ def banked(t, rt, work):
     with open(src, "w") as f:
         f.write(banked_source())
     obj = os.path.join(work, "banked.o")
-    rc, _, err = run([t.clang, "--target=r88", "-O2", "-c", "-o", obj, src])
+    rc, _, err = run(t.cc + ["-O2", "-c", "-o", obj, src])
     if rc:
         return ["banked.c compiles: " + first_error(err)]
     elf, r88 = os.path.join(work, "banked.elf"), os.path.join(work, "banked.R88")
@@ -324,6 +339,8 @@ def main():
     ap.add_argument("--tools", default=os.path.join(WORKSPACE, "r88-build", "binutils"))
     ap.add_argument("--misterocket", default=os.path.join(WORKSPACE, "misterocket"))
     ap.add_argument("--gcc", default=os.path.join(WORKSPACE, "gcc"))
+    ap.add_argument("--compiler", choices=["clang", "gcc"], default="clang")
+    ap.add_argument("--install", default=os.path.join(WORKSPACE, "r88-build", "install"))
     ap.add_argument("-j", type=int, default=4,
                     help="tests at a time (default 4: each may use up to 2 GB)")
     ap.add_argument("--survey", action="store_true")
@@ -357,9 +374,15 @@ def main():
     if wanted and not os.path.isdir(torture):
         print("FAIL: no torture tests at", torture)
         return 1
-    skipped = 0
+    skipped, missing = 0, 0
     for name in sorted(wanted):
         src = os.path.join(torture, name)
+        if not os.path.exists(src):
+            missing += 1  # newer than this GCC tree
+            continue
+        if t.gcc and name in NEEDS_LIBC_WITH_GCC and not args.survey:
+            skipped += 1
+            continue
         applies, extra = directives(src)
         if not applies:
             skipped += 1
@@ -399,6 +422,10 @@ def main():
         return 1 if own else 0
     for k in failed:
         print("FAIL: %s %s: %s" % (k[0], k[1], results[k]))
+    if missing:
+        print("%d listed torture tests aren't in %s" % (missing, torture))
+    if skipped and not args.survey:
+        print("%d torture tests skipped (they don't apply, or need the C library)" % skipped)
     print("%d passed, %d failed" % (len(results) - len(failed), len(failed)))
     return 1 if failed else 0
 

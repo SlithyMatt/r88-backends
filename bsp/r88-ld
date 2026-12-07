@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""r88-ld: link a Rocket88 program for a board, packing it into code banks
+when it doesn't fit the flat layout (docs/DESIGN.md 7.2).
+
+    r88-ld [--board BOARD] [ld options] files... -o prog.elf
+
+Runs r88-bank on the files ld will link, then r88-elf-ld with the script
+r88-bank wrote: the board's flat script if the program fits, a banked one
+if not. For a board without code banks it links with the board's script.
+With -T or -r it is plain ld. This is the linker r88-elf-gcc runs; Clang's
+driver does the same steps itself.
+
+The linker scripts and r88-bank are found beside this file. ld is
+$R88_LD, or r88-elf-ld (or the tool directory's ld) in ../../bin from
+here, as installed, or r88-elf-ld on PATH.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+BANKED_BOARDS = {"misterocket"}
+BOARDS = {"misterocket", "r88computer", "rom"}
+
+# ld options that take a separate argument, which isn't an input file
+LD_ARG_OPTIONS = {"-o", "-e", "-u", "-T", "-L", "-l", "-m", "-z", "-Map", "-y",
+                  "--entry", "--undefined", "--script", "-a", "-A", "-b", "-F", "-f",
+                  "-G", "-h", "-R", "--defsym", "--section-start", "-Ttext", "-Tdata",
+                  "-Tbss", "--wrap", "--oformat", "--format", "-Y", "-c"}
+
+
+def find_ld():
+    if os.environ.get("R88_LD"):
+        return os.environ["R88_LD"]
+    for name in ("r88-elf-ld", "ld"):
+        path = os.path.normpath(os.path.join(HERE, "..", "..", "bin", name))
+        if os.path.exists(path):
+            return path
+    path = shutil.which("r88-elf-ld")
+    if not path:
+        sys.exit("r88-ld: can't find r88-elf-ld (set R88_LD)")
+    return path
+
+
+def main(argv):
+    board = "misterocket"
+    args = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--board" and i + 1 < len(argv):
+            board = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith("--board="):
+            board = a.split("=", 1)[1]
+            i += 1
+            continue
+        args.append(a)
+        i += 1
+    if board not in BOARDS:
+        sys.exit("r88-ld: unknown board %r (%s)" % (board, ", ".join(sorted(BOARDS))))
+    ld = find_ld()
+    plain = any(a == "-r" or a == "-T" or a.startswith("-T") and len(a) > 2
+                and not a.startswith("-Ttext") and not a.startswith("-Tdata")
+                and not a.startswith("-Tbss") or a.startswith("--script")
+                for a in args)
+    if plain:
+        return subprocess.call([ld] + args)
+
+    # What r88-bank must see: the files and -L/-l in order, the entry,
+    # -u symbols and --gc-sections
+    bank = ["--board", board]
+    files = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        nxt = args[i + 1] if i + 1 < len(args) else None
+        if a in ("-L", "-l") and nxt is not None:
+            files += [a + nxt]
+            i += 2
+            continue
+        if a.startswith("-L") or a.startswith("-l"):
+            files.append(a)
+        elif a == "--gc-sections":
+            bank.append(a)
+        elif a in ("-e", "--entry") and nxt is not None:
+            bank += ["-e", nxt]
+        elif a.startswith("--entry="):
+            bank += ["-e", a.split("=", 1)[1]]
+        elif a in ("-u", "--undefined") and nxt is not None:
+            bank += ["-u", nxt]
+        elif a.startswith("--undefined="):
+            bank += ["-u", a.split("=", 1)[1]]
+        if a in LD_ARG_OPTIONS and nxt is not None:
+            i += 2
+            continue
+        if not a.startswith("-"):
+            files.append(a)
+        i += 1
+
+    with tempfile.TemporaryDirectory(prefix="r88-ld-") as tmp:
+        if board in BANKED_BOARDS:
+            script = os.path.join(tmp, "prog.ld")
+            rc = subprocess.call([sys.executable, os.path.join(HERE, "r88-bank"),
+                                  "-o", script] + bank + files)
+            if rc:
+                return rc
+        else:
+            script = os.path.join(HERE, board, board + ".ld")
+        return subprocess.call([ld, "-T", script] + args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

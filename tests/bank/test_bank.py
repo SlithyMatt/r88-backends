@@ -327,6 +327,11 @@ def main():
     check(".text._sdk_start" not in where, "the boot code stays in the main bank")
     check(re.search(r"libtree\.a:t\d+\.o\(\.text\.f\d+\)", text),
           "archive members are named archive:member(section)")
+    far = re.search(r"far \(rw\)\s*: ORIGIN = 0x([0-9A-Fa-f]+)", text)
+    last = max(p for p in where.values() if p is not None)
+    check(far and int(far.group(1), 16) == (last + 1) * 0x2000,
+          "far data starts at the page after the last code bank, %d (got %s)"
+          % (last + 1, far.group(0) if far else "none"))
 
     elf, r88 = os.path.join(work, "prog.elf"), os.path.join(work, "prog.R88")
     rc, _, err = run([t["ld"], "-T", script, "-o", elf] + inputs)

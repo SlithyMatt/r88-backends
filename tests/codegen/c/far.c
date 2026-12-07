@@ -11,9 +11,9 @@ __far const u16 words[4] = {1000, 2000, 3000, 4000};
 __far const u32 big = 0x12345678ul;
 __far u16 counter = 5;
 __far u8 buf[8];
-/* Fills the rest of page 8, so that `crossing` straddles pages 8 and 9 */
-__far const u8 pad[0x2000 - 16 - 8 - 4 - 1] = {0};
-__far const u16 crossing = 0xBEEF;
+/* Bigger than a page, so a page boundary falls inside it, wherever the
+   compiler and linker put it */
+__far u8 span[0x2002];
 
 static int failed;
 #define CHECK(n, cond)                                                         \
@@ -46,6 +46,11 @@ int main(void) {
   const __far u8 *p = table;
   p += three;
   CHECK(8, *p == 4 && p - table == 3 && p != table);
-  CHECK(9, ((u32)&crossing & 0x1FFF) == 0x1FFF && crossing == 0xBEEF);
+  /* A word that straddles two pages: written and read a byte at a time */
+  u32 edge = (((u32)span + 0x2000) & ~0x1FFFul) - 1;
+  __far u16 *w = (__far u16 *)edge;
+  *w = 0xBEEF;
+  CHECK(9, (edge & 0x1FFF) == 0x1FFF && *w == 0xBEEF &&
+               span[edge - (u32)span] == 0xEF && span[edge + 1 - (u32)span] == 0xBE);
   return failed;
 }

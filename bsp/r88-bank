@@ -519,7 +519,9 @@ def script(objs, banks, board, here):
     marker = "  /* @R88_BANKS@ */\n"
     if marker not in text:
         raise Error("%s has no @R88_BANKS@ line" % board["banked_script"])
-    return text.replace(marker, "\n".join(out) + "\n")
+    # Far data goes in the pages after the last code bank
+    far = board["base"] + ((max(list(banks) + [board["first"] - 1]) + 1) << board["shift"])
+    return text.replace(marker, "\n".join(out) + "\n").replace("@R88_FAR@", "0x%X" % far)
 
 
 def report(objs, banks, board):

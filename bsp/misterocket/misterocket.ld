@@ -26,6 +26,7 @@ MEMORY
 {
   image (rwx) : ORIGIN = 0x0000, LENGTH = 0xE000
   ram (rw)    : ORIGIN = 0xE000, LENGTH = 0x1E00
+  far (rw)    : ORIGIN = 0x10000, LENGTH = 0x2000000 - 0x10000
 }
 
 SECTIONS
@@ -51,8 +52,8 @@ SECTIONS
   /* Far data (DESIGN.md 7.3): VMA = LMA = its linear address, from page 8
      ($10000), just past what the CPU sees at reset. The CPU reaches it
      only through the __far_* helpers, which map its page. */
-  .far.rodata 0x10000 : AT(0x10000) { *(.far.rodata .far.rodata.*) }
-  .far.data : { *(.far.data .far.data.*) }
+  .far.rodata : { *(.far.rodata .far.rodata.*) } > far
+  .far.data : { *(.far.data .far.data.*) } > far
 
   /* The stack starts at $FE00 and grows down into what .bss leaves.  */
   __stack = 0xFE00;

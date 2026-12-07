@@ -137,6 +137,33 @@ def bank_errors(t, work):
         check(rc != 0 and msg in err, "ld refuses %s (got %r)" % (what, err))
 
 
+def debug_refs(t, work):
+    """Debugging information (not loaded) may refer to anything in a bank:
+    it gets the address in the bank window, with no stub and no error"""
+    base = os.path.join(work, "debug")
+    with open(base + ".s", "w") as f:
+        f.write("\t.section .text.main,\"ax\"\nmain:\trts\n"
+                "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\trts\n"
+                "table8:\t.byte 1\n"
+                "\t.section .debug_info,\"\",@progbits\n\t.2byte f8\n\t.2byte table8\n")
+    rc, _, err = run([t["as"], "-o", base + ".o", base + ".s"])
+    check(rc == 0, "debug.s assembles: " + err)
+    rc, _, err = run([t["ld"], "-T", BANKED, "-o", base + ".elf", base + ".o"])
+    check(rc == 0, "ld links debugging information that refers into a bank: " + err)
+    if rc:
+        return
+    rc, _, err = run([t["objcopy"], "--dump-section", ".debug_info=" + base + ".bin",
+                      base + ".elf", base + ".tmp"])
+    check(rc == 0, "objcopy dumps .debug_info: " + err)
+    data = open(base + ".bin", "rb").read() if rc == 0 else b""
+    syms = symbols(t, base + ".elf")
+    got = [int.from_bytes(data[i:i + 2], "little") for i in (0, 2)] if len(data) >= 4 else []
+    want = [syms.get("f8"), syms.get("table8")]
+    check(got == want and want[0] is not None and 0xA000 <= want[0] < 0xC000,
+          "debugging information gets f8 and table8 at their bank window addresses "
+          "(got %r, want %r)" % (got, want))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tools", default=os.path.join(WORKSPACE, "r88-build", "binutils"))
@@ -174,6 +201,7 @@ def main():
         check(out == "ok\n", "the banked program prints ok on mremu (got %r)" % out)
         check(rc == 0, "it exits with code 0 (got %d; see banked.s)" % rc)
     bank_errors(t, work)
+    debug_refs(t, work)
     return finish()
 
 
