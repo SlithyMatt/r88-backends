@@ -61,6 +61,9 @@ case "$CC" in
 	for src in "$HERE"/runtime/clang/*.c; do
 		$CC -Os -ffreestanding -c -o "$TMP/rt/clang_$(basename "$src" .c).o" "$src"
 	done
+	for src in "$HERE"/runtime/clang/*.s; do
+		"$TOOLS/r88-elf-as" -o "$TMP/rt/clang_$(basename "$src" .s).o" "$src"
+	done
 	;;
 esac
 rm -f "$SYSROOT/lib/libr88rt.a"

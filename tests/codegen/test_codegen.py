@@ -207,6 +207,7 @@ class Tools:
         if not self.gcc:
             sources += [os.path.join(self.builtins, f + ".c") for f in soft_float()]
             sources += sorted(glob.glob(os.path.join(RUNTIME, "clang", "*.c")))
+            sources += sorted(glob.glob(os.path.join(RUNTIME, "clang", "*.s")))
         for src in sources:
             o = os.path.join(work, "rt_" + os.path.basename(src)[:-2] + ".o")
             if src.endswith(".s"):

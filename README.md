@@ -83,6 +83,9 @@ Both drivers link it, and for the MiSTeRocket board libmisterocket, the SDK, who
 ../misterocket/emu/mremu hello.R88
 ```
 
+### Known limitations
+- **Clang: no `double` in practice.** `double` is 64-bit and compiles, but Clang's double routines (compiler-rt's `__adddf3`, `__muldf3` and `__divdf3`, 9-12 KB each) are bigger than an 8 KB code bank, so a program that uses `double` doesn't link. Use `float` (recommended for both compilers anyway; `-Wdouble-promotion` catches accidental promotion), or GCC, whose libgcc routines fit. Hand-written soft float will lift this.
+
 ## Banked programs
 A MiSTeRocket program too big for the flat 48 KB is linked with a script the bank packer writes. Give `r88-bank` the same files as ld, in the same order:
 ```
