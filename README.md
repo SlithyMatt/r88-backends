@@ -8,9 +8,9 @@ Status: **binutils in progress** (milestone M2). See [docs/DESIGN.md](docs/DESIG
 |---|---|
 | [docs/](docs) | The design, and the ELF definition |
 | [isa/](isa) | `opcodes.tsv`, the one description of the instruction set, made from the rocket88 docs; `gen_binutils.py` writes binutils' opcode table from it |
-| [bsp/](bsp) | Board linker scripts (MiSTeRocket, flat and banked), and `r88-bank`, the bank packer |
+| [bsp/](bsp) | Board linker scripts (MiSTeRocket flat and banked, the Rocket88 Computer's boot RAM, generic ROM), and `r88-bank`, the bank packer |
 | [sdk-glue/](sdk-glue) | The MiSTeRocket SDK converted for the GNU toolchain, with C headers |
-| [tests/](tests) | Encoding tests (gas against r88asm), link tests and bank packer tests (programs run on mremu) |
+| [tests/](tests) | Encoding tests (gas against r88asm), link and bank packer tests (programs run on mremu), and ROM layout tests (run on the Verilog core) |
 | [scripts/](scripts) | Building the toolchain |
 
 ## Building binutils
@@ -21,6 +21,7 @@ scripts/build-binutils.sh           # installs r88-elf-as, r88-elf-ld, ... in ..
 python3 tests/encoding/test_encoding.py
 python3 tests/link/test_link.py     # needs ../misterocket, for mremu
 python3 tests/bank/test_bank.py
+python3 tests/rom/test_rom.py       # needs ../rocket88 and Icarus Verilog
 ```
 
 ## Banked programs

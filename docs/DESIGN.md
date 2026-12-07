@@ -23,6 +23,7 @@ This repository is the home for C/C++ toolchain support for the [ROCKET88](https
 | 2026-12-06 | **ELF v0 numbers** are in [ELF.md](ELF.md): `EM_R88` = `0x5288` (unregistered, in the range unofficial ports use) and relocations 0–10. `R_R88_PCREL8` is S + A − P, with the −1 for "relative to the next instruction" in the addend, as ELF targets usually do it. |
 | 2026-12-06 | gas also reads r88asm's **`sym & $FF` and `sym >> 8`** as `lo(sym)` and `hi(sym)` when `sym` is relocatable, and `'A'` character constants, so hand-written r88asm code needs fewer changes (section 5). |
 | 2026-12-06 | Bank windows follow the MiSTeRocket docs (section 7.1). **Banking is automatic from the start**: small programs just use the default banks (the reset mapping), and larger ones are packed into banks at link time (section 7.2). |
+| 2026-12-06 | **Rocket88 Computer programs run from its boot RAM** (`$F000-$FFFF`, loaded with the FPGA), its only way to run a program today. SDRAM programs, and banked code there (section 7.4), wait until something can load them (section 2.2). |
 
 ## Contents
 1. [Target summary: what the ISA gives a compiler](#1-target-summary-what-the-isa-gives-a-compiler)
@@ -91,6 +92,8 @@ Source: `misterocket/docs/IO.md` and `docs/ARCHITECTURE.md`.
 
 ### 2.2 Rocket88 Computer (Cyclone IV board)
 64 KB flat RAM, plus a 16 KB bank window at `$8000-$BFFF` selected by `BANK` (`$FE48`), with boot RAM and vectors at the top. It gets its own linker script and startup code. Its banking fits the same model as section 7 (one window, 16 KB pages, an 8-bit page register).
+
+Nothing can load a program into its SDRAM yet: the FPGA loads the 4 KB boot RAM (`$F000-$FFFF`, less the I/O page) from `boot.mem` when it is configured. So `r88computer.ld` puts the program there, as a ROM: code, constants and `.data`'s initial values in `$F000-$FDFF` (and `.text.boot_hi.*` in `$FF20-$FFF9`), `.data`, `.bss` and the stack in SDRAM below the bank window, and the pseudo-registers at `$FF00`, as on MiSTeRocket. An SDRAM layout, flat and banked, comes when there is a loader.
 
 ### 2.3 Generic ROM / bare system
 A linker script that places code in ROM with a `.vectors` section at `$FFFA`, for custom boards and the Verilog testbench. Execution starts at the reset vector.
@@ -301,6 +304,7 @@ The compilers don't need to know about banks. Banking happens at link time, and 
 Same model, with **banked code and far data both in v1**:
 - **The window:** there is one 16 KB window at `$8000-$BFFF`, selected by the 8-bit `BANK` register (`$FE48`). Bank *n* is SDRAM `$8000 + n × $4000`, so bank 0 makes the first 48 KB flat. The linker script sets `__bank_page_base = 0x8000` and `__bank_page_shift = 14` (section 4).
 - **The main code bank** is `$0000-$7FFF` plus the top of memory, and code banks are banks 1–255.
+- **Not yet:** this needs programs in SDRAM, which wait for a loader (section 2.2). ld's stubs already handle the 8-bit `BANK` register (`__bank_select_width = 1`).
 - **Code and far data share the window.** The far-data helpers (in the main bank) save `BANK`, map the data, access it, and map the caller's code back before they return, so banked code can use far data. The far-loop optimization of section 7.3 is not used in banked code there.
 
 ---
@@ -381,8 +385,9 @@ Hand-written assembly with libgcc names and the section 6.3 convention: 8/16/32/
   - It then copies `.data` from a **pristine load image kept beyond the first 64 KB** (through the data window, or DMA). The OSD Reset restarts at `$0000` without reloading the file, so this gives a clean start every time, and it costs no CPU address space.
   - It writes the IRQ/NMI vectors at `$FFFA`/`$FFFC` to weak default handlers, maps the bank windows to their initial pages, runs `.init_array`, calls `main`, and then `exit`, which halts with interrupts still running, as the SDK does.
   - Linker scripts: `misterocket.ld` (flat) and `misterocket-banked.ld` (section 7.1, generated).
-- **`r88computer`**: the Cyclone IV system (section 2.2).
-- **`rom`**: generic ROM with `.vectors` at `$FFFA` and execution from the reset vector.
+- **`r88computer`**: the Cyclone IV system, a program in its boot RAM (section 2.2): `r88computer.ld`.
+- **`rom`**: generic ROM with `.vectors` at `$FFFA` and execution from the reset vector: `rom.ld`, RAM `$0000-$7FFF` and ROM `$8000-$FFFF`, to copy and change for a board.
+- Both ROM-style scripts load `.data` after the constants and give its RAM address, load address and size (`__data_start`, `__data_load`, `__data_size`), with `__bss_start`, `__bss_size` and `__stack`, for the startup code to copy and clear.
 - **`sim`**: for the simulator (section 12), with semihosting.
 
 ### 11.4 MiSTeRocket SDK interop (done: `sdk-glue/`)
@@ -489,7 +494,7 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 |---|---|---|---|
 | **M0** | Specs and scaffolding | `ABI.md` (from section 6 and the SDK), `ELF.md`, `ASM.md`, `BANKING.md`, `isa/opcodes.tsv`, repo layout, submodules, CI skeleton | Specs reviewed. EM_R88 value, relocation numbers and the semihosting address picked. |
 | **M1** | Simulator | r88run on `cpu.c` with the MMU and semihosting | Hand-assembled (r88asm) test programs, including banked ones, run with the right exit codes and cycle counts. |
-| **M2** | binutils (in progress) | gas, ld with `PAGE`/`CALL16` relocations, bank stubs and the bank-crossing check, `r88-bank`, the MiSTeRocket, r88computer and ROM scripts, objdump, objcopy to `.R88`, `libmisterocket.a` built from `sdk-glue` | Encoding golden matches r88asm byte for byte. A hand-written multi-file **banked** program links to a `.R88` that runs on r88run and mremu. **ABI and ELF frozen (v0).** |
+| **M2** | binutils (in progress) | gas, ld with `PAGE`/`CALL16` relocations, bank stubs and the bank-crossing check, `r88-bank`, the MiSTeRocket, r88computer and ROM scripts, objdump, objcopy to `.R88`, `libmisterocket.a` built from `sdk-glue` | Encoding golden matches r88asm byte for byte. A hand-written multi-file **banked** program links to a `.R88` that runs on mremu (r88run is M1, which isn't done yet; its tests come with it). **ABI and ELF frozen (v0).** |
 | **M3a** | LLVM MC | Generated encodings, AsmParser, Disassembler, ELF writer | `llvm-mc` output is byte-identical to gas on the golden file, and objects interlink with gas objects. |
 | **M3b** | LLVM CodeGen | GlobalISel pipeline, dynamic frames, calls, branches, pseudo-registers, `bank`, `__far`; Clang target and driver | `return 0` → torture-test subset passing at -O0 and -O2. A banked C program runs. |
 | **M4** | GCC | `config/r88`, LRA, named address space, `bank`, libgcc, the `r88-elf-gcc` driver | The same subset and banked program pass. Torture-test pass rate tracked in CI. |
@@ -499,7 +504,7 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 | **M8** | Debugging (optional) | DWARF line tables (bank-aware: banked code shares VMAs, so debug info uses LMA), then a GDB stub in r88run | Source-level stepping, including in banked code. |
 | **M9** | Optional extras | LLD port, banking data as well as code, Rust via the LLVM target, the first ISA extension once one is defined | As desired. |
 
-**M2 progress.** Done: the `r88` branch of binutils 2.47 with bfd (`elf32-r88`, all ELF.md relocations including PAGE), opcodes (table generated from `isa/opcodes.tsv`, disassembler), gas, ld (a default emulation), readelf and objcopy; `bsp/misterocket/misterocket.ld` (flat); `tests/encoding` (every instruction in every form: gas and r88asm give the same bytes, and objdump's output assembles back to them); and `tests/link` (all of libmisterocket assembles with gas, and a program linked against `libmisterocket.a` runs on mremu with `--semihost`). Also done: bank stubs and the bank-crossing checks in ld, tested by a program with two code banks that runs on mremu while an NMI calls banked code through the stubs (`tests/link/banked.s`). Also done: the bank packer, `bsp/r88-bank`, with the banked MiSTeRocket template; `tests/bank` packs a generated 90 KB program, part of it from an archive, into the main bank and ten code banks, and runs it on mremu. Still to do: the r88computer and ROM scripts. The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), a fork of the gnutools/binutils-gdb mirror.
+**M2 progress.** Done: the `r88` branch of binutils 2.47 with bfd (`elf32-r88`, all ELF.md relocations including PAGE), opcodes (table generated from `isa/opcodes.tsv`, disassembler), gas, ld (a default emulation), readelf and objcopy; `bsp/misterocket/misterocket.ld` (flat); `tests/encoding` (every instruction in every form: gas and r88asm give the same bytes, and objdump's output assembles back to them); and `tests/link` (all of libmisterocket assembles with gas, and a program linked against `libmisterocket.a` runs on mremu with `--semihost`). Also done: bank stubs and the bank-crossing checks in ld, tested by a program with two code banks that runs on mremu while an NMI calls banked code through the stubs (`tests/link/banked.s`). Also done: the bank packer, `bsp/r88-bank`, with the banked MiSTeRocket template; `tests/bank` packs a generated 90 KB program, part of it from an archive, into the main bank and ten code banks, and runs it on mremu. Also done: `bsp/rom/rom.ld` and `bsp/r88computer/r88computer.ld`, tested by `tests/rom`, which runs a program linked with each on the ROCKET88 Verilog core (`tb_program.v`, under Icarus Verilog). Still to do: freeze ELF and the ABI as v0. The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), a fork of the gnutools/binutils-gdb mirror.
 
 **Why binutils before either compiler**: GCC cannot emit objects without gas and ld, and the LLVM MC layer is easiest to verify byte for byte against an independent assembler. Banking also lives mostly in the linker, so it can be tested with hand-written assembly before either compiler exists. **Why LLVM's CodeGen is listed before GCC's**: GlobalISel and the llvm-mos precedent make LLVM the less risky route to a first working compiler, and ABI problems found there are cheaper to fix before the GCC port builds on them. This order can be swapped, or both can run in parallel with more contributors.
 

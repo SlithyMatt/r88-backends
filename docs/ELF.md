@@ -81,3 +81,6 @@ The four `php` reserve stack bytes, which hold the old page and then become an `
 | `__bank_select`, `__bank_select_width` | The register that maps a page into the code window, and its width in bytes, 1 or 2: MiSTeRocket `$FE0A` (`MMU_SLOT5`) and 2, the Rocket88 Computer `$FE48` (`BANK`) and 1. Plain assignments in the board's script; needed only if there are stubs. |
 | `__r88_bank_save`, `__r88_bank_ret`, `__bank_stub_<fn>` | Local function symbols ld gives the parts of `.bank_stubs`, for disassembly and debuggers (`<fn>.<n>` if two banked functions share a name) |
 | `_start` | The entry point |
+| `__stack` | The stack's starting SP, from the board's script |
+| `__data_start`, `__data_load`, `__data_size` | ROM-style scripts: `.data`'s RAM address, its load address and its size, for the startup code to copy |
+| `__bss_start`, `__bss_size` | `.bss`, for the startup code to clear (`__bss_end` too) |
