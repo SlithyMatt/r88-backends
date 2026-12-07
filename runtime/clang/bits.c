@@ -1,37 +1,10 @@
-/* For Clang only (GCC has libgcc's): shifts of 32 and 64 bits by a
-   variable count, and counting leading zeros, which Clang calls rather
-   than doing them inline, under their libgcc names. The count is an int,
-   as libgcc's shift_count_type is a word.
-
-   Shifts by a constant are inline, so these shift by whole bytes, then by
-   single bits: a shift by a variable count here would be a call to
-   itself. */
+/* For Clang only (GCC has libgcc's): counting leading zeros, which Clang
+   calls rather than doing it inline, under libgcc's names. The result is
+   an int. (Shifts are shift.s's.) */
 
 typedef int s16;
 typedef unsigned long u32;
-typedef long s32;
 typedef unsigned long long u64;
-typedef long long s64;
-
-#define SHIFT(name, T, OP)                                                     \
-  T name(T a, s16 n) {                                                         \
-    while (n >= 8) {                                                           \
-      a = a OP 8;                                                              \
-      n -= 8;                                                                  \
-    }                                                                          \
-    while (n > 0) {                                                            \
-      a = a OP 1;                                                              \
-      n--;                                                                     \
-    }                                                                          \
-    return a;                                                                  \
-  }
-
-SHIFT(__ashlsi3, u32, <<)
-SHIFT(__lshrsi3, u32, >>)
-SHIFT(__ashrsi3, s32, >>)
-SHIFT(__ashldi3, u64, <<)
-SHIFT(__lshrdi3, u64, >>)
-SHIFT(__ashrdi3, s64, >>)
 
 /* Leading zeros; undefined for 0 (32 here) */
 s16 __clzsi2(u32 a) {
@@ -48,7 +21,7 @@ s16 __clzsi2(u32 a) {
   }
   while (!(a & 0x80000000ul)) {
     n++;
-    a <<= 1;
+    a += a;
   }
   return n;
 }
