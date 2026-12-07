@@ -19,6 +19,7 @@ This repository is the home for C/C++ toolchain support for the [ROCKET88](https
 | 2026-12-06 | The SDK's `rand` is renamed **`sdk_rand`** (in the misterocket repo), so it doesn't clash with the C library's `rand`. |
 | 2026-12-06 | **Code can be placed anywhere**: in any bank, in slot 6, and in banks on the Rocket88 Computer from v1. The packer aims the **main code bank** at the boot code and the most commonly called routines (sections 7.1, 7.2, 7.4). |
 | 2026-12-06 | mremu implements the semihosting registers too, with `--semihost` (section 12.1). |
+| 2026-12-06 | **No separate simulator (r88run, milestone M1, is dropped).** mremu with `--headless --semihost` runs test programs, banked ones included, with its real MMU, and runs a small one, start to exit, in about 5 ms. What r88run was to add goes into mremu instead: call-count profiles for the bank packer (M7) and a GDB stub (M8) (section 12.1). |
 | 2026-12-06 | The forks track the **newest stable release series**: binutils 2.47, GCC 16 and LLVM 23 today (section 13). Upstreaming is a stretch goal. For now, users clone the forks. |
 | 2026-12-06 | **ELF v0 numbers** are in [ELF.md](ELF.md): `EM_R88` = `0x5288` (unregistered, in the range unofficial ports use) and relocations 0–10. `R_R88_PCREL8` is S + A − P, with the −1 for "relative to the next instruction" in the addend, as ELF targets usually do it. |
 | 2026-12-06 | gas also reads r88asm's **`sym & $FF` and `sym >> 8`** as `lo(sym)` and `hi(sym)` when `sym` is relocatable, and `'A'` character constants, so hand-written r88asm code needs fewer changes (section 5). |
@@ -38,7 +39,7 @@ This repository is the home for C/C++ toolchain support for the [ROCKET88](https
 9. [LLVM/Clang backend](#9-llvmclang-backend)
 10. [GCC backend](#10-gcc-backend)
 11. [Runtime, C library and startup](#11-runtime-c-library-and-startup)
-12. [Simulator and testing](#12-simulator-and-testing)
+12. [Emulator and testing](#12-emulator-and-testing)
 13. [Repository layout and upstream strategy](#13-repository-layout-and-upstream-strategy)
 14. [Integration plan and milestones](#14-integration-plan-and-milestones)
 15. [Risks and open questions](#15-risks-and-open-questions)
@@ -278,7 +279,7 @@ The compilers don't need to know about banks. Banking happens at link time, and 
 - **Small programs just use the default banks.** If the program fits in the flat layout, the linker maps it the way the core leaves the MMU at reset. That means no stubs and no runtime cost, and nothing changes for the programmer.
 - **Larger programs are packed automatically.** Every function is in its own section (`-ffunction-sections` is the default for this target). When the program doesn't fit, the driver runs the **bank packer** (`r88-bank`) between compiling and linking. It reads the objects' sections, relocations and `.r88.callgraph` notes, and decides where every function goes:
   - **The main code bank** gets the boot code first: the entry at `$0000`, crt0 or `_sdk_start`, and everything they call before `main`.
-  - **Then it gets the most commonly called routines.** These are ranked by estimated call frequency per byte. By default the estimate comes from the compiler, which records each call site's loop depth in `.r88.callgraph`. A profile can replace it: a run under r88run, which counts calls (`-mbank-profile=`).
+  - **Then it gets the most commonly called routines.** These are ranked by estimated call frequency per byte. By default the estimate comes from the compiler, which records each call site's loop depth in `.r88.callgraph`. A profile can replace it: a run under mremu, which will count calls (`-mbank-profile=`, M7).
   - **Hot routines repay the space:** a call within the main bank costs nothing extra, and they are called from everywhere.
   - **Everything else goes into 8 KB banks.** Callers are grouped with their callees, heaviest call edges first, so few calls cross banks.
   - **What must be in the main bank:** the bank stubs and the bank-call routine, the entry code, raw `interrupt` handlers (their `RTI` can't return through a stub), and all data. Data stays there in v1, because a pointer to banked data would go stale when another bank is mapped.
@@ -389,7 +390,6 @@ Hand-written assembly with libgcc names and the section 6.3 convention: 8/16/32/
 - **`r88computer`**: the Cyclone IV system, a program in its boot RAM (section 2.2): `r88computer.ld`.
 - **`rom`**: generic ROM with `.vectors` at `$FFFA` and execution from the reset vector: `rom.ld`, RAM `$0000-$7FFF` and ROM `$8000-$FFFF`, to copy and change for a board.
 - Both ROM-style scripts load `.data` after the constants and give its RAM address, load address and size (`__data_start`, `__data_load`, `__data_size`), with `__bss_start`, `__bss_size` and `__stack`, for the startup code to copy and clear.
-- **`sim`**: for the simulator (section 12), with semihosting.
 
 ### 11.4 MiSTeRocket SDK interop (done: `sdk-glue/`)
 Because the ABI matches the SDK, C calls SDK routines directly. The SDK is written for r88asm, so **`sdk-glue/tools/convert_sdk.py` converts it to GNU assembler syntax** as libmisterocket's sources. The misterocket repo stays the one source of truth: the converter is rerun when the SDK changes, and `--check` fails in CI if the converted copy is stale.
@@ -414,11 +414,12 @@ Because the ABI matches the SDK, C calls SDK routines directly. The SDK is writt
 
 ---
 
-## 12. Simulator and testing
+## 12. Emulator and testing
 
-### 12.1 Simulator
-MiSTeRocket's emulator already has a **dependency-free CPU model**, `misterocket/emu/cpu.c`. It has the Verilog core's flags, stack order, interrupt behavior and microcode step counts, and it is checked against every example and cycle count in the instruction docs. **Reuse it instead of writing a new one.**
-- **`sim/r88run`**: a small headless runner around `cpu.c` (through a submodule, or from the `rocket88` repo once the planned emulator core library lands there). It loads ELF or `.R88` files, models the MiSTeRocket MMU and 32 MB of SDRAM, and has **semihosting** registers in `$FEF0-$FEFF`, the I/O range the MiSTeRocket docs leave "Reserved / debug":
+### 12.1 Emulator
+MiSTeRocket's emulator, **mremu** (`misterocket/emu`), runs the tests: there is no separate simulator. Its CPU model, `cpu.c`, has the Verilog core's flags, stack order, interrupt behavior and microcode step counts, and is checked against every example and cycle count in the instruction docs; the rest models the whole system, MMU and 32 MB of SDRAM included, so banked programs run as they will on a MiSTer.
+- **Headless test runs**: `mremu --headless --no-save --semihost --frames N prog.R88`. A run of a small program, start to exit, takes about 5 ms. Tests link to ELF and make the `.R88` file with `objcopy -O binary`, as `tests/link` does; a DejaGnu board file does the same.
+- **Semihosting** registers in `$FEF0-$FEFF`, the I/O range the MiSTeRocket docs leave "Reserved / debug":
 
   | Address | R/W | Use |
   |---|---|---|
@@ -428,21 +429,24 @@ MiSTeRocket's emulator already has a **dependency-free CPU model**, `misterocket
   | `$FEF3` | W | `exit`: stop, with this byte as the exit code |
   | `$FEF4-$FEF7` | R | Cycle counter, low byte first. Reading `$FEF4` latches the rest. |
 
-  On the real core, these addresses read 0 and ignore writes, so a test build that runs there just prints nothing. **mremu implements the same registers** when run with `--semihost` (misterocket `ea490ed`; without the option it matches the core), so compiled tests also run on the full-system emulator. The cycle counter counts CPU cycles as the instruction docs do (two microcode steps each), not SDRAM wait clocks. r88run runs compiler test suites fast and headless, and reports a cycle count for benchmarks.
+  On the real core, these addresses read 0 and ignore writes, so a test build that runs there just prints nothing. mremu implements them when run with `--semihost` (misterocket `ea490ed`; without the option it matches the core). The cycle counter counts CPU cycles as the instruction docs do (two microcode steps each), not SDRAM wait clocks, and gives benchmarks their cycle counts.
+- **To add to mremu later**: call counts per function, written as `count symbol` lines for `r88-bank --profile` (M7), and a GDB stub (M8).
+- **Building it** needs SDL2, even for headless runs; CI installs it (`libsdl2-dev`).
 - **Full-system checks** use `mremu --headless` (screenshots, `--event` input) for programs that use video, sound or the SDK.
+- **The Rocket88 Computer and ROM layouts** run on the Verilog core's `tb_program.v` testbench under Icarus Verilog (`tests/rom`); mremu models only MiSTeRocket.
 - Occasional runs on the Verilog testbenches and real hardware confirm that the emulator matches.
 
 ### 12.2 Test layers
 1. *Encoding*: one golden file of every instruction and addressing mode, checked by gas, `llvm-mc`, r88asm (bytes must match exactly) and both disassemblers (round trip).
-2. *Relocations, linking and banking*: multi-object programs, `PAGE` relocations, generated banked linker scripts, the bank-crossing error, and `.R88` layout (file offset = SDRAM address), checked with objdump and by running on r88run.
+2. *Relocations, linking and banking*: multi-object programs, `PAGE` relocations, generated banked linker scripts, the bank-crossing error, and `.R88` layout (file offset = SDRAM address), checked with objdump and by running on mremu.
 3. *Codegen unit tests*: LLVM `lit`/FileCheck tests under `llvm/test/CodeGen/R88`, and GCC `gcc.target/r88` DejaGnu tests.
-4. *Execution*: the GCC torture tests (`gcc.c-torture/execute`) through a DejaGnu board file that runs on r88run, the LLVM `test-suite` SingleSource subset, and picolibc's own tests.
+4. *Execution*: the GCC torture tests (`gcc.c-torture/execute`) through a DejaGnu board file that runs on mremu, the LLVM `test-suite` SingleSource subset, and picolibc's own tests.
 5. *ABI conformance*: a generated test matrix (in the style of GCC's `struct-layout-1` and `compat` tests) with three parties: GCC, Clang, and hand-written assembly that follows the SDK convention.
 6. *Banking*: programs just under and just over the flat limit (no stubs, then automatic banks), code placed in slot 6, the main bank holding the boot code and the routines the estimate or a profile ranks hottest, calls across many banks, banked interrupt handlers (including an NMI that interrupts a stub), function pointers to banked functions, SDK carry results through stubs, far-pointer walks across page boundaries, and IRQs that fire during bank switches.
 7. *System*: C demos (a C port of `hello.asm` and a sprite demo) on mremu headless with screenshot comparison, then on a MiSTer.
 
 ### 12.3 CI
-GitHub Actions builds binutils, r88run, and each compiler fork at its pinned commit (with ccache), then runs layers 1–6. Compiler builds are slow, so run full builds nightly and run the binutils, sim and runtime checks on every push.
+GitHub Actions builds binutils, mremu, and each compiler fork at its pinned commit (with ccache), then runs layers 1–6. Compiler builds are slow, so run full builds nightly and run the binutils, emulator and runtime checks on every push.
 
 ---
 
@@ -458,7 +462,6 @@ r88-backends/
 │   ├── binutils-gdb
 │   ├── gcc
 │   └── llvm-project
-├── sim/             r88run (uses misterocket's cpu.c)
 ├── runtime/         r88rt: helpers, far access, crt0, setjmp
 ├── bsp/             per-board linker scripts, the bank packer (r88-bank), headers, startup
 │   ├── misterocket/
@@ -494,15 +497,15 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
 | **M0** | Specs and scaffolding | `ABI.md` (from section 6 and the SDK), `ELF.md`, `ASM.md`, `BANKING.md`, `isa/opcodes.tsv`, repo layout, submodules, CI skeleton | Specs reviewed. EM_R88 value, relocation numbers and the semihosting address picked. |
-| **M1** | Simulator | r88run on `cpu.c` with the MMU and semihosting | Hand-assembled (r88asm) test programs, including banked ones, run with the right exit codes and cycle counts. |
-| **M2** | binutils (done) | gas, ld with `PAGE`/`CALL16` relocations, bank stubs and the bank-crossing check, `r88-bank`, the MiSTeRocket, r88computer and ROM scripts, objdump, objcopy to `.R88`, `libmisterocket.a` built from `sdk-glue` | Encoding golden matches r88asm byte for byte. A hand-written multi-file **banked** program links to a `.R88` that runs on mremu (r88run is M1, which isn't done yet; its tests come with it). **ABI and ELF frozen (v0).** |
+| ~~M1~~ | ~~Simulator~~ | Dropped: mremu runs the tests (section 12.1) | |
+| **M2** | binutils (done) | gas, ld with `PAGE`/`CALL16` relocations, bank stubs and the bank-crossing check, `r88-bank`, the MiSTeRocket, r88computer and ROM scripts, objdump, objcopy to `.R88`, `libmisterocket.a` built from `sdk-glue` | Encoding golden matches r88asm byte for byte. A hand-written multi-file **banked** program links to a `.R88` that runs on mremu. **ABI and ELF frozen (v0).** |
 | **M3a** | LLVM MC | Generated encodings, AsmParser, Disassembler, ELF writer | `llvm-mc` output is byte-identical to gas on the golden file, and objects interlink with gas objects. |
 | **M3b** | LLVM CodeGen | GlobalISel pipeline, dynamic frames, calls, branches, pseudo-registers, `bank`, `__far`; Clang target and driver | `return 0` → torture-test subset passing at -O0 and -O2. A banked C program runs. |
 | **M4** | GCC | `config/r88`, LRA, named address space, `bank`, libgcc, the `r88-elf-gcc` driver | The same subset and banked program pass. Torture-test pass rate tracked in CI. |
 | **M5** | Runtime, libc and SDK | r88rt, picolibc port, crt0, float/double, libmisterocket with C (its conversion is done ahead of time) | `printf` hello world and a C port of `demo/hello.asm` run on mremu and a MiSTer, from **both** compilers. |
 | **M6** | Interop and conformance | GCC/Clang/assembly ABI matrix, banking stress tests, C++ (freestanding, no exceptions or RTTI to start) | The matrix is clean. Most torture tests pass on both compilers. |
-| **M7** | Optimization | Static frame overlay, branch and JMP relaxation, peepholes, far-access loop optimization, float routine tuning, benchmarks (CoreMark-style, Dhrystone, a C game) | Measurable size and cycle wins tracked per commit. |
-| **M8** | Debugging (optional) | DWARF line tables (bank-aware: banked code shares VMAs, so debug info uses LMA), then a GDB stub in r88run | Source-level stepping, including in banked code. |
+| **M7** | Optimization | Call-count profiles from mremu for `r88-bank --profile`, static frame overlay, branch and JMP relaxation, peepholes, far-access loop optimization, float routine tuning, benchmarks (CoreMark-style, Dhrystone, a C game) | Measurable size and cycle wins tracked per commit. |
+| **M8** | Debugging (optional) | DWARF line tables (bank-aware: banked code shares VMAs, so debug info uses LMA), then a GDB stub in mremu | Source-level stepping, including in banked code. |
 | **M9** | Optional extras | LLD port, banking data as well as code, Rust via the LLVM target, the first ISA extension once one is defined | As desired. |
 
 **M2 progress.** Done: the `r88` branch of binutils 2.47 with bfd (`elf32-r88`, all ELF.md relocations including PAGE), opcodes (table generated from `isa/opcodes.tsv`, disassembler), gas, ld (a default emulation), readelf and objcopy; `bsp/misterocket/misterocket.ld` (flat); `tests/encoding` (every instruction in every form: gas and r88asm give the same bytes, and objdump's output assembles back to them); and `tests/link` (all of libmisterocket assembles with gas, and a program linked against `libmisterocket.a` runs on mremu with `--semihost`). Also done: bank stubs and the bank-crossing checks in ld, tested by a program with two code banks that runs on mremu while an NMI calls banked code through the stubs (`tests/link/banked.s`). Also done: the bank packer, `bsp/r88-bank`, with the banked MiSTeRocket template; `tests/bank` packs a generated 90 KB program, part of it from an archive, into the main bank and ten code banks, and runs it on mremu. Also done: `bsp/rom/rom.ld` and `bsp/r88computer/r88computer.ld`, tested by `tests/rom`, which runs a program linked with each on the ROCKET88 Verilog core (`tb_program.v`, under Icarus Verilog). Last, ELF and the ABI are frozen as v0 ([ELF.md](ELF.md), [ABI.md](ABI.md)): objects carry the ABI version in `e_flags`, ld enforces the field ranges and flag rules ELF.md gives, and `tests/elf` checks every relocation's number, value and range against it. That completes M2. The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), a fork of the gnutools/binutils-gdb mirror.

@@ -1,6 +1,6 @@
 # ELF for the Rocket88
 
-**Version 0, frozen 2026-12-06.** This defines the object format that gas, ld, the LLVM MC layer and the tools that read objects (objdump, readelf, `r88-bank`, r88run) share, with [ABI.md](ABI.md) for the C ABI. [DESIGN.md](DESIGN.md) sections 4 and 7 give the reasons; this file gives the numbers. `tests/elf` checks gas and ld against it.
+**Version 0, frozen 2026-12-06.** This defines the object format that gas, ld, the LLVM MC layer and the tools that read objects (objdump, readelf, `r88-bank`) share, with [ABI.md](ABI.md) for the C ABI. [DESIGN.md](DESIGN.md) sections 4 and 7 give the reasons; this file gives the numbers. `tests/elf` checks gas and ld against it.
 
 **Changes.** v0 can gain things that existing objects don't use: relocations from the reserved numbers, `e_flags` extension bits, sections and symbols. A change to anything here that existing objects use makes a new ABI version (`e_flags` bits 24–31), and ld refuses to link objects of different versions.
 
