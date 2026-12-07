@@ -38,11 +38,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 "$TOOLS/r88-elf-as" -o "$SYSROOT/lib/crt0.o" "$HERE/runtime/crt0.s"
 mkdir "$TMP/rt" "$TMP/sdk"
-SOFT_FLOAT="negsf2 powisf2
+SOFT_FLOAT="powisf2
 	adddf3 subdf3 muldf3 divdf3 negdf2 comparedf2 powidf2
-	extendsfdf2 truncdfsf2
-	fixsfsi fixunssfsi fixsfdi fixunssfdi fixdfsi fixunsdfsi fixdfdi fixunsdfdi
-	floatsisf floatunsisf floatdisf floatundisf
+	fixdfsi fixunsdfsi fixdfdi fixunsdfdi
 	floatsidf floatunsidf floatdidf floatundidf fp_mode"
 for src in "$HERE"/runtime/*.c; do
 	$CC -Os -ffreestanding -c -o "$TMP/rt/$(basename "$src" .c).o" "$src"
