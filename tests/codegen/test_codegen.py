@@ -64,9 +64,9 @@ UNSUPPORTED = {"int32plus", "int32", "int128", "ptr32plus", "size32plus", "lp64"
 LIKE = ("avr", "msp430", "pdp11", "freestanding", "size20plus", "size32plus")
 STACK = 4096  # Stack bytes a test may need
 # Programs of tests/codegen/c too big to link with Clang: compiler-rt's
-# double routines, as Clang compiles them, are more than a main code bank
-# holds (__divdf3 alone is 16 KB), until the hand-written ones (DESIGN.md
-# 11.1) or denser code
+# double routines are more than a main code bank holds (__divdf3 alone is
+# 13.6 KB, and GCC compiles the same source no smaller; libgcc's soft-fp
+# is smaller), until the hand-written ones (DESIGN.md 11.1)
 TOO_BIG_WITH_CLANG = {"double.c"}
 # The options tests add that mean something to Clang
 CLANG_FLAGS = {"-fwrapv", "-fno-strict-aliasing", "-fno-inline", "-ffast-math",
