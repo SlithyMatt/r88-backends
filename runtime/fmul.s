@@ -5,8 +5,8 @@
 ;
 ; a is in BC (bits 15-0) and DD (bits 31-16), b in EE and __r0; the
 ; product is returned in BC and DD. A, BC, DD, EE, the flags and
-; __r0-__r7 are clobbered, as in any call. Rounding and packing are
-; fpack.s's.
+; __r0-__r7 are clobbered, as in any call. The exponent's range,
+; rounding and packing are fpack.s's.
 ;
 ; The mantissas, 24 bits with the hidden bit, multiply by shift and add
 ; into 48 bits, whose top 32 (with the rest as sticky) are rounded.
@@ -30,7 +30,6 @@ EB = __r7		; the operands' exponents, then the product's
 EH = __r7+1		;  middle bytes
 H0 = __r7
 H1 = __r7+1
-STK = __r0+1		; sticky, while a tiny result shifts right
 
 .macro exponent x2, x3, e
 	lda \x2
@@ -218,80 +217,7 @@ __mulsf3:
 	lda B2
 	sta A0
 
-	; The exponent: too big, infinity; below 1, subnormal
-	lda E+1
-	jmpn .Ltiny
-	jmpz 1f
-	jmp __r88_sf_inf
-1:	lda E
-	jmpz .Ltiny
-	cpa #$FF
-	jmpz .Linf
-	sta EA
-	jmp __r88_sf_round
-
-	; Shift right by 1 - E, keeping what goes out as sticky, to exponent 1
-.Ltiny:
-	lda #1
-	sub E
-	ldc a
-	ldaz
-	sbc E+1
-	jpnz .Lgone		; 256 or more
-	cpc #32
-	jpnc .Lshift
-.Lgone:
-	ldaz			; all below the last bit: only sticky
-	sta A3
-	sta A2
-	sta A1
-	lda #1
-	sta A0
-	jmpr .Lsubnormal
-.Lshift:
-	ldaz
-	sta STK
-.Lbytes:
-	cpc #8
-	jpnc .Lbits
-	lda STK
-	ora A0
-	sta STK
-	lda A1
-	sta A0
-	lda A2
-	sta A1
-	lda A3
-	sta A2
-	ldaz
-	sta A3
-	lda c
-	sub #8
-	ldc a
-	jmpr .Lbytes
-.Lbits:
-	cpcz
-	jmpz .Lsticky
-.Lbit:
-	lsr A3
-	ror A2
-	ror A1
-	ror A0
-	jpnc 1f
-	lda #1
-	sta STK
-1:	dec c
-	jpnz .Lbit
-.Lsticky:
-	lda STK
-	jmpz .Lsubnormal
-	lda A0
-	ora #1
-	sta A0
-.Lsubnormal:
-	lda #1
-	sta EA
-	jmp __r88_sf_round
+	jmp __r88_sf_finish	; fpack.s: the exponent's range, round, pack
 
 	; An exponent of 255: NaN, or infinity, which times zero is NaN
 .Lspecial:
