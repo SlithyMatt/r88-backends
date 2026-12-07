@@ -14,8 +14,9 @@ nothing is banked. Otherwise every code section is placed:
 
   - In the main code bank: the entry code and everything it refers to
     before main (the boot code); code that is addressed as data, which
-    can't be reached through a stub; sections named .text.fixed.*; then
-    the most-called routines, by calls per byte, while they fit.
+    can't be reached through a stub; sections named .text.fixed.*; code
+    too big for a code bank; then the most-called routines, by calls per
+    byte, while they fit.
   - In code bank P: sections named .text.bank<P>.*.
   - The rest in code banks, callers grouped with their callees, heaviest
     call edges first.
@@ -338,6 +339,12 @@ def plan(objs, defs, board, args, log):
                 if u.pin is None:
                     pin(u, where, "a relative branch joins it to " +
                         next(v.label() for v in g if v.pin is not None and v is not u))
+
+    # Code too big for a code bank can only be in the main bank
+    for g in groups:
+        if g[0].pin is None and sum(u.size for u in g) > board["size"]:
+            for u in g:
+                pin(u, "main", "bigger than a code bank")
 
     # The main code bank: what's pinned, then the hottest while they fit.
     # The stub estimate assumes every call out of the main bank crosses

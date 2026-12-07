@@ -1,0 +1,51 @@
+/* __far data: constants and variables at linear addresses past the first
+   64 KB (.far.rodata, .far.data), reached through 32-bit far pointers.
+   main returns 0, or the number of the first check that failed. */
+
+typedef unsigned char u8;
+typedef unsigned int u16;
+typedef unsigned long u32;
+
+__far const u8 table[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+__far const u16 words[4] = {1000, 2000, 3000, 4000};
+__far const u32 big = 0x12345678ul;
+__far u16 counter = 5;
+__far u8 buf[8];
+/* Fills the rest of page 8, so that `crossing` straddles pages 8 and 9 */
+__far const u8 pad[0x2000 - 16 - 8 - 4 - 1] = {0};
+__far const u16 crossing = 0xBEEF;
+
+static int failed;
+#define CHECK(n, cond)                                                         \
+  do {                                                                         \
+    if (!(cond) && !failed)                                                    \
+      failed = (n);                                                            \
+  } while (0)
+
+u16 sum(const __far u8 *p, u8 n) {
+  u16 s = 0;
+  while (n--)
+    s += *p++;
+  return s;
+}
+
+const __far u16 *pick(int i) { return &words[i]; }
+
+int main(void) {
+  volatile int three = 3;
+  CHECK(1, (u32)table >= 0x10000ul);
+  CHECK(2, table[0] == 1 && table[three] == 4 && table[15] == 16);
+  CHECK(3, sum(table, 16) == 136);
+  CHECK(4, words[three] == 4000 && *pick(1) == 2000);
+  CHECK(5, big == 0x12345678ul);
+  counter += 10;
+  CHECK(6, counter == 15);
+  for (u8 i = 0; i < 8; i++)
+    buf[i] = i * 3;
+  CHECK(7, buf[7] == 21 && sum(buf, 8) == 84);
+  const __far u8 *p = table;
+  p += three;
+  CHECK(8, *p == 4 && p - table == 3 && p != table);
+  CHECK(9, ((u32)&crossing & 0x1FFF) == 0x1FFF && crossing == 0xBEEF);
+  return failed;
+}

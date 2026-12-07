@@ -350,15 +350,31 @@ def main():
     check(rc == 0 and open(small).read() == open(FLAT).read(),
           "a program that fits gets the flat script: " + err)
 
-    # A function bigger than a bank
+    # A function bigger than a code bank goes in the main bank, where the
+    # rest of the code can't, so that it's banked
+    calls = "".join("\tjsr f%d\n" % i for i in range(6))
+    funcs = "".join("\t.section .text.f%d,\"ax\"\nf%d:\trts\n\t.fill 0x1C00,1,0\n" % (i, i)
+                    for i in range(6))
     with open(os.path.join(work, "huge.s"), "w") as f:
         f.write("\t.section .text.huge,\"ax\"\nhuge:\trts\n\t.fill 9000,1,0\n"
-                "\t.section .text.main,\"ax\"\n\t.globl main\nmain:\tjsr huge\n\trts\n"
-                "\t.section .text.big,\"ax\"\nbig:\t.fill 0xC000,1,0\n")
+                "\t.section .text.main,\"ax\"\n\t.globl main\nmain:\tjsr huge\n" + calls +
+                "\trts\n" + funcs)
     run([t["as"], "-o", os.path.join(work, "huge.o"), os.path.join(work, "huge.s")])
-    rc, _, err = run([sys.executable, PACKER, "-o", small, entry, os.path.join(work, "huge.o")])
-    check(rc != 0 and "and a code bank holds 8192" in err,
-          "r88-bank refuses a section bigger than a bank (got %r)" % err)
+    hugemap = os.path.join(work, "huge.map")
+    rc, _, err = run([sys.executable, PACKER, "--map", hugemap, "-o", small, entry,
+                      os.path.join(work, "huge.o")])
+    check(rc == 0 and re.search(r"\(\.text\.huge\)  \[bigger than a code bank\]",
+                                open(hugemap).read()),
+          "a function bigger than a code bank goes in the main bank: " + err)
+
+    # And one bigger than the main bank too is refused
+    with open(os.path.join(work, "huger.s"), "w") as f:
+        f.write("\t.section .text.huge,\"ax\"\nhuge:\trts\n\t.fill 0xC000,1,0\n"
+                "\t.section .text.main,\"ax\"\n\t.globl main\nmain:\tjsr huge\n\trts\n")
+    run([t["as"], "-o", os.path.join(work, "huger.o"), os.path.join(work, "huger.s")])
+    rc, _, err = run([sys.executable, PACKER, "-o", small, entry, os.path.join(work, "huger.o")])
+    check(rc != 0 and "the main code bank needs" in err,
+          "r88-bank refuses code bigger than the main bank (got %r)" % err)
     return finish()
 
 

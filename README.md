@@ -2,15 +2,16 @@
 
 Compiler toolchain support for the [ROCKET88](https://github.com/SlithyMatt/rocket88) 8-bit CPU: a GNU binutils port, a GCC backend, a Clang/LLVM backend, and the shared pieces both depend on (ABI, ELF definitions, runtime library, C library port, linker scripts and an instruction-set simulator for testing).
 
-Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, and **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
+Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, and **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included. There is no C library yet (M5), and no floating point. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
 
 | Path | |
 |---|---|
 | [docs/](docs) | The design, the ELF definition and the C ABI |
 | [isa/](isa) | `opcodes.tsv`, the one description of the instruction set, made from the rocket88 docs; `gen_binutils.py` and `gen_llvm.py` write binutils' and LLVM's instruction tables from it |
+| [runtime/](runtime) | The C runtime: `crt0.s`, and the helpers the compiler calls (multiply and divide, `memcpy` and friends, `__far` access) |
 | [bsp/](bsp) | Board linker scripts (MiSTeRocket flat and banked, the Rocket88 Computer's boot RAM, generic ROM), and `r88-bank`, the bank packer |
 | [sdk-glue/](sdk-glue) | The MiSTeRocket SDK converted for the GNU toolchain, with C headers |
-| [tests/](tests) | Encoding tests (gas against r88asm), LLVM MC tests (llvm-mc against gas), ELF conformance tests, link and bank packer tests (programs run on mremu), and ROM layout tests (run on the Verilog core) |
+| [tests/](tests) | Encoding tests (gas against r88asm), LLVM MC tests (llvm-mc against gas), ELF conformance tests, link and bank packer tests (programs run on mremu), ROM layout tests (run on the Verilog core), and code generation tests (C programs compiled by Clang, run on mremu) |
 | [scripts/](scripts) | Building the toolchain |
 
 ## Building binutils
@@ -24,15 +25,33 @@ python3 tests/link/test_link.py     # needs ../misterocket, for mremu
 python3 tests/bank/test_bank.py
 python3 tests/rom/test_rom.py       # needs ../rocket88 and Icarus Verilog
 ```
+Building needs a C compiler, make, bison and flex. Changing the fork's `configure.ac` or `Makefile.am` files also needs autoconf 2.69 and automake 1.15.1 exactly: `scripts/setup-autotools.sh` builds them.
 
-## Building LLVM
-The LLVM target is on the `r88` branch of [SlithyMatt/llvm-project](https://github.com/SlithyMatt/llvm-project), based on LLVM 23.1. So far it is the MC layer: `llvm-mc` assembles and disassembles Rocket88 code, as gas does, and `llvm-objdump` disassembles objects. Clone it beside this repository; building needs CMake and Ninja, and binutils for the tests:
+## Building LLVM and Clang
+The LLVM target and Clang's support for it are on the `r88` branch of [SlithyMatt/llvm-project](https://github.com/SlithyMatt/llvm-project), based on LLVM 23.1. Clone it beside this repository. Building needs CMake and Ninja, and binutils (above). So that a 16 GB machine doesn't run out of memory, the script runs 4 compile jobs and 1 link at a time; `R88_COMPILE_JOBS` changes the 4.
 ```
 git clone -b r88 --filter=blob:none https://github.com/SlithyMatt/llvm-project.git ../llvm-project
-scripts/build-llvm.sh               # builds llvm-mc, llvm-objdump, ... in ../r88-build/llvm/bin
+scripts/build-llvm.sh               # builds clang, llc, llvm-mc, llvm-objdump, ... in ../r88-build/llvm/bin
+scripts/build-runtime.sh            # installs crt0, the runtime and the linker scripts in ../r88-build/llvm/r88-elf
 python3 tests/mc/test_mc.py         # needs ../misterocket and ../rocket88, as above
+python3 tests/codegen/test_codegen.py   # needs ../misterocket, and ../gcc (below)
 ```
 After a change to `isa/opcodes.tsv`, run `python3 isa/gen_llvm.py` to rewrite the target's instruction table.
+
+To compile and run a program:
+```
+../r88-build/llvm/bin/clang --target=r88 -O2 -o prog.elf prog.c
+../r88-build/install/bin/r88-elf-objcopy -O binary prog.elf prog.R88
+../misterocket/emu/mremu prog.R88
+```
+`-mboard=` picks the board: `misterocket` (the default; it defines `__MISTEROCKET__`), `r88computer` (`__R88COMPUTER__`) or `rom` (`__R88ROM__`). Clang links with `r88-elf-ld`, after running `r88-bank` for a MiSTeRocket program, so a program too big for the flat layout is spread over code banks without anything more. `__attribute__((fixed))` keeps a function in the main bank, and `__attribute__((bank(P)))` puts it in code bank P. `__far` data lives beyond the first 64 KB and is reached through 32-bit pointers, as in `const __far char table[] = ...`.
+
+The code generation tests run C programs from `tests/codegen/c`, a generated banked program, and the GCC torture tests that `tests/codegen/torture.txt` lists. They need the torture tests from a GCC checkout; a sparse one is enough:
+```
+git clone --depth 1 --filter=blob:none --sparse https://github.com/gcc-mirror/gcc.git ../gcc
+git -C ../gcc sparse-checkout set gcc/testsuite/gcc.c-torture
+```
+`--survey` runs all of them and counts what fails and why, `--survey --update` rewrites `torture.txt`, and naming tests (`test_codegen.py pr31448-2.c`) runs only those.
 
 ## Banked programs
 A MiSTeRocket program too big for the flat 48 KB is linked with a script the bank packer writes. Give `r88-bank` the same files as ld, in the same order:
@@ -41,5 +60,4 @@ bsp/r88-bank -o prog.ld entry.o main.o ... libmisterocket.a
 r88-elf-ld -T prog.ld -o prog.elf entry.o main.o ... libmisterocket.a
 r88-elf-objcopy -O binary prog.elf prog.R88
 ```
-If the program fits, `prog.ld` is the flat script. `--map FILE` lists where each section went and why; `-v` gives a summary.
-Building needs a C compiler, make, bison and flex. Changing the fork's `configure.ac` or `Makefile.am` files also needs autoconf 2.69 and automake 1.15.1 exactly: `scripts/setup-autotools.sh` builds them.
+If the program fits, `prog.ld` is the flat script. `--map FILE` lists where each section went and why; `-v` gives a summary. Clang does all of this itself when it links a MiSTeRocket program.

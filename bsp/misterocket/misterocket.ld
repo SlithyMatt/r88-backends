@@ -48,6 +48,12 @@ SECTIONS
     __bss_end = .;
   } > ram
 
+  /* Far data (DESIGN.md 7.3): VMA = LMA = its linear address, from page 8
+     ($10000), just past what the CPU sees at reset. The CPU reaches it
+     only through the __far_* helpers, which map its page. */
+  .far.rodata 0x10000 : AT(0x10000) { *(.far.rodata .far.rodata.*) }
+  .far.data : { *(.far.data .far.data.*) }
+
   /* The stack starts at $FE00 and grows down into what .bss leaves.  */
   __stack = 0xFE00;
 
