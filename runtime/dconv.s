@@ -15,8 +15,8 @@
 ;
 ; Arguments and results go as in any call: 32 bits in BC (bits 15-0) and
 ; DD (31-16), 64 bits in BC, DD, EE and __r0 (63-48). A, BC, DD, EE, the
-; flags and __r0-__r7 are clobbered. Rounding and packing are dpack.s's,
-; which saves and restores __r8-__r15 for the integers to double.
+; flags and __r0-__r7 are clobbered. Rounding and packing are dpack.s's;
+; the integers to double save and restore __r8-__r15 (hisave.s).
 
 ; The double being converted, low byte first, then the integer
 X0 = __r1
@@ -125,7 +125,7 @@ __negdf2:
 	.globl __floatsidf
 	.type __floatsidf,@function
 __floatsidf:
-	jsr __r88_df_save
+	jsr __r88_save_hi
 	store32 W
 	lda W3			; sign-extend
 	cpa #$80
@@ -135,7 +135,7 @@ __floatsidf:
 	.globl __floatunsidf
 	.type __floatunsidf,@function
 __floatunsidf:
-	jsr __r88_df_save
+	jsr __r88_save_hi
 	store32 W
 	ldaz
 .Lsi:
@@ -147,14 +147,14 @@ __floatunsidf:
 	.globl __floatundidf
 	.type __floatundidf,@function
 __floatundidf:
-	jsr __r88_df_save
+	jsr __r88_save_hi
 	store64 W
 	ldaz
 	jmpr .Lsign
 	.globl __floatdidf
 	.type __floatdidf,@function
 __floatdidf:
-	jsr __r88_df_save
+	jsr __r88_save_hi
 	store64 W
 .Lsigned:
 	lda W7

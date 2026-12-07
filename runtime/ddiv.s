@@ -6,7 +6,8 @@
 ; a is in BC (bits 15-0), DD, EE and __r0 (bits 63-48), b in __r1-__r4;
 ; the quotient is returned the same way as a. A, BC, DD, EE, the flags and
 ; __r0-__r7 are clobbered, as in any call. __r8-__r15 are saved and
-; restored (dpack.s), as is the exponent's range, rounding and packing.
+; restored (hisave.s). The exponent's range, rounding and packing are
+; dpack.s's.
 ;
 ; The mantissas, 53 bits with the hidden bit (a subnormal's normalized),
 ; divide by shift and subtract into 61 bits of quotient, with the
@@ -138,7 +139,7 @@ D5 = __r4+1
 	.globl __divdf3
 	.type __divdf3,@function
 __divdf3:
-	jsr __r88_df_save
+	jsr __r88_save_hi
 	stc A0
 	stb A1
 	exd

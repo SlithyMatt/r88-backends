@@ -6,7 +6,8 @@
 ; a is in BC (bits 15-0), DD, EE and __r0 (bits 63-48), b in __r1-__r4;
 ; the product is returned the same way as a. A, BC, DD, EE, the flags and
 ; __r0-__r7 are clobbered, as in any call. __r8-__r15 are saved and
-; restored (dpack.s), as is the exponent's range, rounding and packing.
+; restored (hisave.s). The exponent's range, rounding and packing are
+; dpack.s's.
 ;
 ; The mantissas, 53 bits with the hidden bit, are shifted up to fill 56
 ; (so a subnormal's is normalized too), and multiply by shift and add into
@@ -126,7 +127,7 @@ EB = __r7
 	.globl __muldf3
 	.type __muldf3,@function
 __muldf3:
-	jsr __r88_df_save
+	jsr __r88_save_hi
 	stc A0
 	stb A1
 	exd

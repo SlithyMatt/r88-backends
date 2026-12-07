@@ -1,7 +1,7 @@
 ; The end of the double routines (dadd.s, dmul.s, ddiv.s, dconv.s): the
 ; exponent's range, rounding, packing into BC, DD, EE and __r0, and the
 ; special results, then restoring the callee-saved __r8-__r15 that each
-; routine pushed at its start (__r88_df_save) and returning. Each
+; routine pushed at its start (hisave.s) and returning. Each
 ; routine jumps here with its own caller's return address on the stack, so
 ; these are in the main code bank (.text.fixed.*), where a jump from any
 ; bank reaches.
@@ -22,27 +22,6 @@ STK = __r12		; sticky, while a tiny result shifts right
 T = __r12+1
 
 	.section .text.fixed.__r88_df_pack,"ax"
-
-; Called (jsr) first thing by each routine: push __r8-__r15 under its
-; return address, for __r88_df_ret to restore. Keeps BC, DD, EE and
-; __r0-__r6 (the arguments); clobbers A and __r7.
-	.globl __r88_df_save
-	.type __r88_df_save,@function
-__r88_df_save:
-	pla
-	sta __r7
-	pla
-	sta __r7+1
-	.irp r, __r8, __r8+1, __r9, __r9+1, __r10, __r10+1, __r11, __r11+1, __r12, __r12+1, __r13, __r13+1, __r14, __r14+1, __r15, __r15+1
-	lda \r
-	pha
-	.endr
-	lda __r7+1
-	pha
-	lda __r7
-	pha
-	rts
-	.size __r88_df_save, .-__r88_df_save
 
 ; The exponent in E: 2047 or more is infinity; below 1, the mantissa
 ; shifts right (keeping what goes out as sticky) to make a subnormal of
@@ -179,7 +158,7 @@ __r88_df_round:
 	exd
 	ldb W+2
 	ldc W+1
-	jmp __r88_df_ret
+	jmp __r88_return_hi
 	.size __r88_df_round, .-__r88_df_round
 
 ; Infinity, with the sign
@@ -223,7 +202,7 @@ __r88_df_nan:
 	exd
 	ldbz
 	ldcz
-	jmpr __r88_df_ret
+	jmp __r88_return_hi
 	.size __r88_df_nan, .-__r88_df_nan
 
 ; Return the double at W as it is (an operand, unchanged)
@@ -242,7 +221,7 @@ __r88_df_retw:
 	exd
 	ldb W+1
 	ldc W
-	jmpr __r88_df_ret
+	jmp __r88_return_hi
 	.size __r88_df_retw, .-__r88_df_retw
 
 ; Return the double at __r1-__r4 as it is (the second operand)
@@ -261,18 +240,7 @@ __r88_df_retb:
 	exd
 	ldb __r1+1
 	ldc __r1
-	; (on into __r88_df_ret)
+	jmp __r88_return_hi
 	.size __r88_df_retb, .-__r88_df_retb
-
-; The result is in BC, DD, EE and __r0: restore __r8-__r15, and return
-	.globl __r88_df_ret
-	.type __r88_df_ret,@function
-__r88_df_ret:
-	.irp r, __r15+1, __r15, __r14+1, __r14, __r13+1, __r13, __r12+1, __r12, __r11+1, __r11, __r10+1, __r10, __r9+1, __r9, __r8+1, __r8
-	pla
-	sta \r
-	.endr
-	rts
-	.size __r88_df_ret, .-__r88_df_ret
 
 	.section .note.GNU-stack,"",@progbits

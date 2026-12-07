@@ -6,7 +6,7 @@
 ; a is in BC (bits 15-0), DD, EE and __r0 (bits 63-48), b in __r1-__r4;
 ; the sum is returned the same way as a. A, BC, DD, EE, the flags and
 ; __r0-__r7 are clobbered, as in any call. __r8-__r15 are saved and
-; restored (dpack.s), as is rounding and packing.
+; restored (hisave.s). Rounding and packing are dpack.s's.
 ;
 ; Each operand's mantissa is kept in 64 bits: bits 63-61 clear, the 53
 ; bits of the mantissa (the hidden bit, bit 60, included), and below them
@@ -127,7 +127,7 @@ __subdf3:
 	xor #$80
 	sta B7
 __adddf3:
-	jsr __r88_df_save
+	jsr __r88_save_hi
 	stc A0
 	stb A1
 	exd
