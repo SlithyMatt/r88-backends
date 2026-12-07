@@ -83,6 +83,13 @@ Both drivers link it, and for the MiSTeRocket board libmisterocket, the SDK, who
 ../misterocket/emu/mremu hello.R88
 ```
 
+## Building on Windows
+binutils, GCC and picolibc build on Windows in an [MSYS2](https://www.msys2.org) UCRT64 shell (`winget install MSYS2.MSYS2`), which has the tools they need:
+```
+pacman -S --needed make bison flex diffutils git mingw-w64-ucrt-x86_64-{gcc,gmp,mpfr,mpc,isl,meson,ninja,python}
+```
+Clone the forks with `-c core.autocrlf=false` (as in `git clone -c core.autocrlf=false -b r88 ...`): GCC's build fails on files checked out with CRLF line ends, which Git for Windows gives by default. Then run the scripts above as they are, from the UCRT64 shell. The tools are native Windows programs, so the scripts give them Windows paths (`C:/...`), and as a native `r88-elf-gcc` can't run `bsp/r88-ld`, a Python script, `build-runtime.sh` installs `r88-ld.exe` in its place, which runs it with `python.exe` from `PATH` (or `%R88_PYTHON%`). The compiled toolchain then runs from any shell. LLVM isn't tried on Windows yet.
+
 ## Banked programs
 A MiSTeRocket program too big for the flat 48 KB is linked with a script the bank packer writes. Give `r88-bank` the same files as ld, in the same order:
 ```

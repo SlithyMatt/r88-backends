@@ -20,17 +20,24 @@
 # ones, or __d_ for double; both drivers do this for
 # -DPICOLIBC_FLOAT_PRINTF_SCANF and -DPICOLIBC_DOUBLE_PRINTF_SCANF, as
 # picolibc's own specs do.
+#
+# On Windows, run it in an MSYS2 UCRT64 shell: Meson and the tools it runs
+# are native, so they get Windows paths (C:/...).
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-WS=$(cd "$HERE/.." && pwd)
+case "$(uname -s)" in
+MINGW*|MSYS*) PWD_OPT=-W EXE=.exe ;;
+*) PWD_OPT= EXE= ;;
+esac
+WS=$(cd "$HERE/.." && pwd $PWD_OPT)
 COMPILER=$1
 case "$COMPILER" in
 gcc)
-	CC="$WS/r88-build/install/bin/r88-elf-gcc"
+	CC="$WS/r88-build/install/bin/r88-elf-gcc$EXE"
 	SYSROOT=${2:-$WS/r88-build/install/r88-elf}
 	;;
 clang)
-	CC="$WS/r88-build/llvm/bin/clang"
+	CC="$WS/r88-build/llvm/bin/clang$EXE"
 	CFLAGS_TARGET="'--target=r88', "
 	SYSROOT=${2:-$WS/r88-build/llvm/r88-elf}
 	;;
@@ -49,15 +56,15 @@ MESON=${MESON:-$WS/r88-build/venv/bin/meson}
 	exit 1
 }
 mkdir -p "$BUILD" "$SYSROOT"
-SYSROOT=$(cd "$SYSROOT" && pwd)
+SYSROOT=$(cd "$SYSROOT" && pwd $PWD_OPT)
 
 cat > "$BUILD/cross.txt" <<EOF
 [binaries]
 c = ['$CC', ${CFLAGS_TARGET}'-nostdlib']
-ar = '$TOOLS/r88-elf-ar'
-as = '$TOOLS/r88-elf-as'
-nm = '$TOOLS/r88-elf-nm'
-strip = '$TOOLS/r88-elf-strip'
+ar = '$TOOLS/r88-elf-ar$EXE'
+as = '$TOOLS/r88-elf-as$EXE'
+nm = '$TOOLS/r88-elf-nm$EXE'
+strip = '$TOOLS/r88-elf-strip$EXE'
 
 [host_machine]
 system = 'none'
@@ -71,14 +78,16 @@ default_alignment = 1
 EOF
 
 rm -rf "$BUILD/build"
-"$MESON" setup --cross-file "$BUILD/cross.txt" \
+# The prefix is /, and the install goes to $SYSROOT through DESTDIR: Meson
+# takes only a POSIX path as the prefix for a target that isn't Windows
+MSYS2_ARG_CONV_EXCL=-Dprefix= "$MESON" setup --cross-file "$BUILD/cross.txt" \
 	-Dmultilib=false -Dpicocrt=false -Dsemihost=false -Dtests=false \
 	-Dspecsdir=none -Dsingle-thread=true -Dthread-local-storage=false \
 	-Dformat-default=integer -Dio-float-exact=false \
-	-Dprefix="$SYSROOT" -Dincludedir=include -Dlibdir=lib \
+	-Dprefix=/ -Dincludedir=include -Dlibdir=lib \
 	--buildtype=minsize "$BUILD/build" "$SRC" > "$BUILD/setup.log"
 ninja -C "$BUILD/build" -j4 > "$BUILD/build.log"
-ninja -C "$BUILD/build" install > "$BUILD/install.log"
+DESTDIR="$SYSROOT" ninja -C "$BUILD/build" install > "$BUILD/install.log"
 # picolibc's linker scripts are for other targets: the boards have theirs
 rm -f "$SYSROOT"/lib/picolibc*.ld
 

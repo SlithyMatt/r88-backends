@@ -1,0 +1,6 @@
+# LF everywhere, Windows included: the scripts run in sh, and the build
+# tools expect LF
+* text=auto eol=lf
+*.png binary
+*.R88 binary
+*.ppm binary

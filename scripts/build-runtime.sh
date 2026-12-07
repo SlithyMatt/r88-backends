@@ -22,6 +22,8 @@
 #   lib/bsp/              the linker scripts and the bank packer, from bsp/
 #   bin/r88-elf-ld        a link to the linker, for the driver to run
 #   bin/r88-ld            a link to lib/bsp/r88-ld, the linker r88-elf-gcc runs
+#                         (on Windows, r88-ld.exe, which runs it with Python:
+#                         bsp/r88-ld-win.c)
 # The C library is scripts/build-libc.sh's.
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -82,5 +84,15 @@ cp -R "$SDK/include/misterocket" "$SYSROOT/include/misterocket"
 rm -rf "$SYSROOT/lib/bsp"
 cp -R "$HERE/bsp" "$SYSROOT/lib/bsp"
 ln -sf "$TOOLS/r88-elf-ld" "$SYSROOT/bin/r88-elf-ld"
-ln -sf ../lib/bsp/r88-ld "$SYSROOT/bin/r88-ld"
+case "$(uname -s)" in
+MINGW*|MSYS*)
+	# A native r88-elf-gcc can't run a Python script: r88-ld.exe runs
+	# lib/bsp/r88-ld with python.exe
+	rm -f "$SYSROOT/bin/r88-ld"
+	${HOST_CC:-gcc} -O2 -municode -o "$SYSROOT/bin/r88-ld.exe" "$HERE/bsp/r88-ld-win.c"
+	;;
+*)
+	ln -sf ../lib/bsp/r88-ld "$SYSROOT/bin/r88-ld"
+	;;
+esac
 echo "Installed the runtime in $SYSROOT"

@@ -9,15 +9,26 @@
 # the binutils already (scripts/build-binutils.sh). The build directory is
 # ../r88-build/gcc. GMP, MPFR and MPC come from Homebrew if it has them.
 # The manuals aren't built, so texinfo isn't needed.
+#
+# On Windows, run it in an MSYS2 UCRT64 shell. GCC's build programs
+# (gengtype, ...) are then native and can't open MSYS paths (/c/...), so
+# configure gets Windows ones (C:/...).
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-SRC=$(cd "${1:-$HERE/../gcc}" && pwd)
+SRC=${1:-$HERE/../gcc}
 PREFIX=${2:-$HERE/../r88-build/install}
 BUILD=$HERE/../r88-build/gcc
 JOBS=4  # each compile of GCC's own sources can take a few GB
 mkdir -p "$BUILD"
-PREFIX=$(cd "$PREFIX" && pwd)
-if [ ! -x "$PREFIX/bin/r88-elf-as" ]; then
+case "$(uname -s)" in
+MINGW*|MSYS*) PWD_OPT=-W EXE=.exe ;;
+*) PWD_OPT= EXE= ;;
+esac
+SRC=$(cd "$SRC" && pwd $PWD_OPT)
+# libgcc's build runs r88-elf-ar and the rest by name
+export PATH="$(cd "$PREFIX" && pwd)/bin:$PATH"
+PREFIX=$(cd "$PREFIX" && pwd $PWD_OPT)
+if [ ! -x "$PREFIX/bin/r88-elf-as$EXE" ]; then
 	echo "no binutils in $PREFIX: run scripts/build-binutils.sh first" >&2
 	exit 1
 fi
@@ -38,7 +49,7 @@ if [ ! -f config.status ]; then
 		--disable-libquadmath --disable-libgomp --disable-libatomic \
 		--disable-lto --disable-multilib --without-headers --with-newlib \
 		--enable-initfini-array \
-		--with-as="$PREFIX/bin/r88-elf-as" --with-ld="$PREFIX/bin/r88-elf-ld" \
+		--with-as="$PREFIX/bin/r88-elf-as$EXE" --with-ld="$PREFIX/bin/r88-elf-ld$EXE" \
 		$LIBS MAKEINFO=true
 fi
 make -j"$JOBS" MAKEINFO=true all-gcc all-target-libgcc
