@@ -1,0 +1,118 @@
+# Rocket88 C ABI
+
+**Version 0, frozen 2026-12-06.** GCC, Clang, the runtime library, the C library and hand-written assembly that C calls must all follow it exactly, so that their objects link together. [ELF.md](ELF.md) defines the object format, and [DESIGN.md](DESIGN.md) section 6 gives the reasons for these choices.
+
+**Changes.** v0 can gain things that old objects don't use: new types (such as `_BitInt`), attributes, sections and symbols. Anything that changes how an existing program's objects work together makes a new version, which is recorded in `e_flags` (ELF.md), and ld refuses to mix versions.
+
+## 1. Data
+| C type | Size (bytes) | Notes |
+|---|---|---|
+| `char`, `unsigned char` | 1 | Plain `char` is **unsigned** (`__CHAR_UNSIGNED__` is defined) |
+| `signed char` | 1 | |
+| `_Bool` / `bool` | 1 | 0 or 1 |
+| `short`, `int` | 2 | |
+| `long` | 4 | |
+| `long long` | 8 | |
+| `enum` | 2 | Always the size of `int`; constants must fit in `int` or `unsigned int` |
+| Data and function pointers | 2 | |
+| `__far` pointers | 4 | A linear address: page × `$2000` + offset (DESIGN.md 7.3) |
+| `float` | 4 | IEEE 754 binary32 |
+| `double`, `long double` | 8 | IEEE 754 binary64 |
+| `size_t` | 2 | `unsigned int` |
+| `ptrdiff_t`, `intptr_t` | 2 | `int` |
+| `wchar_t` | 2 | `int`, as AVR has it; `wint_t` is `int` too. Wide characters are not meant for Unicode here. |
+| `sig_atomic_t` | 1 | `unsigned char`: only byte accesses are atomic |
+
+- **Little-endian**: the least significant byte is at the lowest address, for integers, pointers and floating-point values.
+- **Every alignment is 1**: every type, `max_align_t`, the stack, and every object. The bus is 8 bits wide, so padding gains nothing.
+- **Structs** lay out their members in order with no padding; a struct's size is the sum of its members' sizes. A union's size is its largest member's.
+- **Bit-fields** are allocated in declaration order, starting at bit 0 (the least significant) of the lowest byte, with no regard to their declared type, and a field may straddle bytes. A zero-width bit-field moves the next one to the start of a byte. A plain `int` bit-field is signed.
+- **The null pointer** is address 0. On MiSTeRocket, `$0000` holds the entry jump, so no object or function a program can point to is there.
+- A pointer to a banked function is its **bank stub**'s address (DESIGN.md 7.2), so every function pointer is 16 bits and works from any bank.
+
+## 2. Registers
+| Register | Size | Role |
+|---|---|---|
+| A | 8 | Argument and result, caller-saved |
+| BC (B high, C low) | 16 | Argument and result, caller-saved |
+| DD, EE | 16 | Arguments and results, caller-saved |
+| P | 8 | Flags, caller-saved. **D (decimal mode) is clear** at every call and return. Functions leave I (interrupt disable) as they found it, unless that is their job. |
+| SP | 16 | Callee-saved |
+| `__r0` … `__r7` | 16 each | **Pseudo-registers**: arguments and results, caller-saved |
+| `__r8` … `__r15` | 16 each | **Pseudo-registers**: callee-saved |
+
+The **pseudo-registers** are 32 bytes of memory that both compilers allocate like registers: sixteen 16-bit variables, low byte first, named by the absolute symbols `__r0` … `__r15`, with `__rN = __r0 + 2N`. The board's linker script places them: `$FF00` on MiSTeRocket and the Rocket88 Computer, where they are the MiSTeRocket SDK's R0–R15.
+
+## 3. Calls
+A call is `JSR` (or a conditional or relative form), and a return is `RTS`. Calls into code banks go through stubs that ld makes, which preserve everything (ELF.md), so the convention below is the same for banked functions.
+
+### 3.1 Arguments
+The **places**, in order, are **A**, which takes only 8-bit arguments, then **BC, DD, EE, `__r0`, `__r1`, … `__r7`**, which take 16 bits each.
+
+Each argument, from left to right, is given places by its class:
+
+| Class | Types | Places |
+|---|---|---|
+| 8-bit | `char` types, `_Bool`, structs and unions of 1 byte | A if it is free; else the next free 16-bit place, in its low byte (C for BC) |
+| 16-bit | `short`, `int`, `enum`, pointers, structs and unions of 2 bytes | The next free 16-bit place |
+| 32-bit | `long`, `float`, `__far` pointers | The next two free 16-bit places, low word first |
+| 64-bit | `long long`, `double`, `long double` | The next four free 16-bit places, lowest word first |
+| By reference | Structs and unions of 3 bytes or more | The caller makes a copy, which the callee may change, and passes a pointer to it as a 16-bit argument |
+
+- The 16-bit places are used in order, so the places an argument gets are always consecutive. A stays free for a later 8-bit argument when earlier arguments are wider: `f(int x, char c)` passes x in BC and c in A.
+- When an argument doesn't fit in the places that are left, it **and every argument after it** go on the stack.
+- In a 16-bit place, the high byte of an 8-bit argument is undefined.
+- Arguments are not promoted when there is a prototype. A call without one passes promoted arguments, as C says.
+- **Variadic functions**: the named arguments follow the rules above. The variadic ones all go on the stack, after any named arguments that went there, with C's default promotions (`char` and `short` become `int`, `float` becomes `double`).
+
+Examples, from the SDK: `f(uint8_t n, void *p)` passes n in A and p in BC; `f(void *p, void *q, uint8_t n)` passes p in BC, q in DD and n in A; `f(uint8_t a, uint8_t b)` passes a in A and b in C. And `f(long x, int y)` passes x in BC (low) and DD (high), and y in EE.
+
+### 3.2 The stack
+- The stack grows down, and **SP points at the last byte pushed**: a push writes at SP − 1 and leaves SP there.
+- **Stack arguments** are pushed by the caller from right to left, so in memory they are in order, from the lowest address up, each taking its size in bytes (little-endian, no padding). After the `JSR`, the return address is at SP (low byte) and SP + 1 (high byte), and the first stack argument starts at **SP + 2**.
+- **The caller removes them** after the call.
+- Memory below SP is not safe to use: an interrupt can push there at any time.
+- `va_list` is a `char *` pointing at the next variadic argument on the stack.
+
+### 3.3 Results
+| Result | Where |
+|---|---|
+| 8-bit (as the classes above, `_Bool` as 0 or 1) | A |
+| 16-bit | BC |
+| 32-bit (including `float`) | BC (bits 15–0) and DD (bits 31–16) |
+| 64-bit (including `double`) | BC, DD, EE and `__r0`, from the lowest 16 bits to the highest |
+| Structs and unions of 1–4 bytes | As an integer of the next size up (1, 2 or 4 bytes), with the struct's bytes in its low bytes; the rest is undefined |
+| Larger structs and unions | In memory the caller provides: the caller passes its address as a hidden first argument (so it is in BC), and the function returns that address in BC |
+
+Nothing is returned in the flags. Where an SDK routine reports in the carry flag, libmisterocket has a C wrapper that returns it as a `bool` (DESIGN.md 6.3).
+
+### 3.4 Frames
+How a function keeps its locals is its own business: on the stack (a dynamic frame), or at addresses assigned at link time (a static frame, for functions that can't be recursive or reentrant). Neither shows at the call. There is no frame pointer register; a function that needs one keeps it in a callee-saved pseudo-register.
+
+Static frames that overlap need the whole program's call graph, which objects will record in `.r88.callgraph` (ELF.md). That section's format is defined with the compilers, as an addition to v0, and an object without it must work alone: its functions use dynamic frames, or static frames that overlap no other object's.
+
+## 4. Interrupts
+- The CPU saves PC, P, A, B and C when it takes an IRQ or NMI, and `RTI` restores them.
+- **Handlers called by the SDK's dispatchers** (`irq_set`, `nmi_start`) are ordinary functions: the dispatcher saves DD, EE and `__r0`–`__r7`, and returns with `RTI`. (libmisterocket assembled with `SDK_IRQ_SAVE=0` doesn't save `__r0`–`__r7`, and can't call C handlers.) Such a handler can be anywhere, banked code included.
+- **A raw handler** (`__attribute__((interrupt))`), which a vector points at, saves DD, EE and every pseudo-register it changes, and if it calls a function, all of `__r0`–`__r7` too. It clears D and returns with `RTI`. It must be in the main code bank, and so must code it reaches before it has saved what it must.
+- A handler can run while any page is mapped. One that maps a window itself restores the window's page before it returns. Bank stubs already do this.
+
+## 5. Names
+- C names are ELF symbol names unchanged, with no leading underscore.
+- Names that start with `__r88_` and `__bank_`, and the names `__r0`–`__r15`, are the toolchain's.
+- Section names that place code: `.text.<fn>` (one per function), `.text.fixed.<fn>` (keep in the main code bank) and `.text.bank<P>.<fn>` (code bank *P*); ELF.md has the rest.
+- Predefined macros: `__R88__`, `__rocket88__`, and one for the board chosen by `-mboard=`, such as `__MISTEROCKET__`.
+
+## 6. Debugging information
+DWARF register numbers:
+
+| Number | Register |
+|---|---|
+| 0, 1, 2 | A, B, C |
+| 3, 4 | DD, EE |
+| 5 | SP |
+| 6 | P |
+| 7 | PC, the return address column |
+| 16–31 | `__r0`–`__r15` |
+
+A 16-bit value in BC is described as two pieces, C then B. The CFA is the value SP had before the `JSR`, so the return address is at CFA − 2. The rest of DWARF for the Rocket88, such as how banked code is described, is defined at milestone M8, as an addition.

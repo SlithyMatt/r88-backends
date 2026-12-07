@@ -1,6 +1,8 @@
 # ELF for the Rocket88
 
-Version 0 (draft). This defines the object format that gas, ld, the LLVM MC layer and the tools that read objects (objdump, readelf, `r88-bank`, r88run) share. [DESIGN.md](DESIGN.md) sections 4 and 7 give the reasons; this file gives the numbers. Until v0 is frozen at milestone M2, the numbers can still change, and objects made before a change must be rebuilt.
+**Version 0, frozen 2026-12-06.** This defines the object format that gas, ld, the LLVM MC layer and the tools that read objects (objdump, readelf, `r88-bank`, r88run) share, with [ABI.md](ABI.md) for the C ABI. [DESIGN.md](DESIGN.md) sections 4 and 7 give the reasons; this file gives the numbers. `tests/elf` checks gas and ld against it.
+
+**Changes.** v0 can gain things that existing objects don't use: relocations from the reserved numbers, `e_flags` extension bits, sections and symbols. A change to anything here that existing objects use makes a new ABI version (`e_flags` bits 24–31), and ld refuses to link objects of different versions.
 
 ## Header
 | Field | Value |
@@ -9,7 +11,7 @@ Version 0 (draft). This defines the object format that gas, ld, the LLVM MC laye
 | `EI_DATA` | `ELFDATA2LSB` |
 | `EI_OSABI` | `ELFOSABI_NONE` |
 | `e_machine` | **`EM_R88` = `0x5288`** (`'R'`, 88). Not registered: it sits in the range unofficial ports use, like `EM_MOXIE_OLD` (`0xFEED`). If a number is registered later, the old one stays accepted as an alternative. |
-| `e_flags` | Bits 0–7: the ISA extensions the object needs, 0 for the base ISA (DESIGN.md 6.6). ld ORs them together. Bits 8–31: reserved, 0. |
+| `e_flags` | Bits 0–7: the ISA extensions the object needs, 0 for the base ISA (DESIGN.md 6.6); ld ORs them together. Bits 24–31: the **ABI version**, 0 for v0; ld refuses objects of another version. Bits 8–23: reserved, 0; ld refuses objects that set them. |
 | `e_entry` | `_start` |
 
 binutils names the target **`elf32-r88`**, with the architecture `r88` and the configuration triple `r88-elf` (`r88-unknown-elf`). LLVM's triple is `r88-unknown-none-elf`.
@@ -60,7 +62,7 @@ The usual `.text`, `.rodata`, `.data`, `.bss`, `.init_array`, `.fini_array` and 
 | `.bank<P>` | Output section for code bank *P* (VMA = the code window, LMA = *P* × page size) |
 | `.far.rodata`, `.far.data` | Far data (DESIGN.md 7.3) |
 | `.vectors` | ROM platforms: the vectors at `$FFFA` |
-| `.r88.callgraph` | Notes for the bank packer and the static frame overlay (format to be defined with them) |
+| `.r88.callgraph` | Notes for the bank packer and the static frame overlay: each function's frame size and callees. The name is reserved; the format is defined with the compilers, as an addition to v0, and tools ignore the section until then. |
 
 ## Bank stubs
 A banked function called (`R_R88_CALL16`) from outside its output section, or addressed (`R_R88_16`, `LO8`, `HI8`) from anywhere, gets one stub. `.bank_stubs` is the shared code, then the stubs in the order ld found them:
