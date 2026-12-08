@@ -88,7 +88,15 @@ def main():
     names = ["gcc", "clang"] if args.compiler == "both" else [args.compiler]
     work = tempfile.mkdtemp(prefix="r88libc-")
 
-    asm_demo = os.path.join(WORKSPACE, "misterocket", "demo", "hello.R88")
+    # The assembly demo, assembled here with the SDK, as misterocket's own
+    # emulator tests do (a checkout has no .R88 files)
+    mr = os.path.join(WORKSPACE, "misterocket")
+    asm_dir = os.path.join(mr, "rtl", "rocket88", "tools", "r88asm")
+    if not os.path.exists(os.path.join(asm_dir, "r88asm")):
+        run(["make", "-C", asm_dir])
+    asm_demo = os.path.join(work, "hello.R88")
+    run([os.path.join(asm_dir, "r88asm"), "-I", os.path.join(mr, "sdk"), "-o", asm_demo,
+         os.path.join(mr, "demo", "hello.asm")])
     want = {}
     for f in DEMO_FRAMES:
         shot = os.path.join(work, "asm-%d.ppm" % f)
