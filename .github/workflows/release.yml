@@ -40,8 +40,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install the tools
@@ -51,7 +51,7 @@ jobs:
           pip install markdown
       - name: Build
         run: scripts/ci-build.sh sdk "${{ needs.version.outputs.version }}" dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk
           path: dist/*
@@ -69,8 +69,8 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -91,7 +91,7 @@ jobs:
 
       - name: Restore the compiler cache
         if: matrix.kind == 'clang'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-${{ matrix.os }}-${{ hashFiles('scripts/forks.txt') }}
@@ -127,7 +127,7 @@ jobs:
             python3 tests/codegen/test_codegen.py
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.kind }}-${{ matrix.os }}
           path: dist/*
@@ -150,7 +150,7 @@ jobs:
       - name: Keep LF line ends
         shell: pwsh
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -164,7 +164,7 @@ jobs:
 
       - name: Restore the compiler cache
         if: matrix.kind == 'clang'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-windows-${{ hashFiles('scripts/forks.txt') }}
@@ -183,7 +183,7 @@ jobs:
       - name: Test the package
         run: scripts/test-package.sh dist/r88-${{ matrix.kind }}-*
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.kind }}-windows
           path: dist/*
@@ -195,7 +195,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

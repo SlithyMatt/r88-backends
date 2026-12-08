@@ -6,8 +6,10 @@
 #   scripts/get-forks.sh --update [NAME...]
 #
 # A repository that isn't there is cloned with only its pinned commit
-# (shallow), on a branch of the name forks.txt gives, and for misterocket,
-# with its rtl/rocket88 submodule. One that is there is left alone: the
+# (shallow), on a branch of the name forks.txt gives. misterocket gets its
+# history too (but file contents only as needed), since the SDK conversion
+# names the last commit that changed the SDK, and its rtl/rocket88
+# submodule. One that is there is left alone: the
 # script only says whether it is at the pinned commit.
 #
 # --update writes the commits the checkouts beside this repository are at
@@ -70,7 +72,11 @@ grep -v '^#' "$LIST" | grep -v '^$' | while read -r name url branch commit; do
 	git init -q "$dir"
 	git -C "$dir" config core.autocrlf false
 	git -C "$dir" remote add origin "$url"
-	git -C "$dir" fetch -q --depth 1 origin "$commit"
+	if [ "$name" = misterocket ]; then
+		git -C "$dir" fetch -q --filter=blob:none origin "$commit"
+	else
+		git -C "$dir" fetch -q --depth 1 origin "$commit"
+	fi
 	git -C "$dir" checkout -q -B "$branch" FETCH_HEAD
 	if [ "$name" = misterocket ]; then
 		git -C "$dir" submodule update -q --init --depth 1 rtl/rocket88
