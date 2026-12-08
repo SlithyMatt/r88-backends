@@ -123,7 +123,7 @@ jobs:
             python3 tests/libc/test_libc.py --compiler gcc
             python3 tests/codegen/test_codegen.py --compiler gcc
           else
-            python3 tests/libc/test_libc.py
+            python3 tests/libc/test_libc.py --compiler clang
             python3 tests/codegen/test_codegen.py
           fi
 
