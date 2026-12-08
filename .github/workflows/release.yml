@@ -1,0 +1,212 @@
+# On a tag v*: build the release packages and publish them as a GitHub
+# Release of that tag. Run by hand (Actions, Release, Run workflow), it
+# builds and tests the same packages and keeps them as the run's artifacts,
+# without a release.
+#
+#   r88-gcc-VERSION-HOST     binutils, GCC (C), picolibc, the runtime, the SDK
+#   r88-clang-VERSION-HOST   binutils, Clang, the same libraries
+#   misterocket-sdk-c-VERSION.zip   the SDK for C, with its API reference (PDF)
+#
+# for HOST linux-x64, macos-arm64 and windows-x64. Each is built from the
+# commits scripts/forks.txt pins (scripts/ci-build.sh), unpacked somewhere
+# else and used to build and run programs (scripts/test-package.sh). On
+# Linux, the codegen and C library tests run with each compiler too.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+  sdk:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bison flex
+          pip install markdown
+      - name: Build
+        run: scripts/ci-build.sh sdk "${{ needs.version.outputs.version }}" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk
+          path: dist/*
+
+  # Linux and macOS
+  unix:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [gcc, clang]
+        os: [ubuntu-22.04, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bison flex m4 ninja-build ccache libsdl2-dev
+          echo "R88_COMPILE_JOBS=4" >> "$GITHUB_ENV"
+      - name: Install the tools (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja ccache xz
+          # 7 GB of memory: 2 LLVM compile jobs at a time
+          echo "R88_COMPILE_JOBS=2" >> "$GITHUB_ENV"
+      - name: Install Meson
+        run: pip install meson
+
+      - name: Restore the compiler cache
+        if: matrix.kind == 'clang'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ matrix.os }}-${{ hashFiles('scripts/forks.txt') }}
+          restore-keys: ccache-${{ matrix.os }}-
+      - name: Use the compiler cache for LLVM
+        if: matrix.kind == 'clang'
+        run: |
+          echo "CCACHE_DIR=${{ runner.temp }}/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: scripts/ci-build.sh ${{ matrix.kind }} "$VERSION" dist
+
+      - name: Test the package
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            scripts/get-forks.sh misterocket
+            make -C ../misterocket/emu
+          fi
+          scripts/test-package.sh dist/r88-${{ matrix.kind }}-*
+
+      - name: The C library and codegen tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          scripts/get-forks.sh gcc   # the torture tests
+          if [ ${{ matrix.kind }} = gcc ]; then
+            python3 tests/libc/test_libc.py --compiler gcc
+            python3 tests/codegen/test_codegen.py --compiler gcc
+          else
+            python3 tests/libc/test_libc.py
+            python3 tests/codegen/test_codegen.py
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.kind }}-${{ matrix.os }}
+          path: dist/*
+
+  windows:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [gcc, clang]
+    runs-on: windows-2022
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      R88_COMPILE_JOBS: "4"
+    steps:
+      - name: Keep LF line ends
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make bison flex diffutils git file
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-mpfr
+            mingw-w64-ucrt-x86_64-mpc mingw-w64-ucrt-x86_64-isl mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-ccache
+
+      - name: Restore the compiler cache
+        if: matrix.kind == 'clang'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-windows-${{ hashFiles('scripts/forks.txt') }}
+          restore-keys: ccache-windows-
+      - name: Use the compiler cache for LLVM
+        if: matrix.kind == 'clang'
+        run: |
+          echo "CCACHE_DIR=$(cygpath -m '${{ runner.temp }}')/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: scripts/ci-build.sh ${{ matrix.kind }} "$VERSION" dist
+
+      - name: Test the package
+        run: scripts/test-package.sh dist/r88-${{ matrix.kind }}-*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.kind }}-windows
+          path: dist/*
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, sdk, unix, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ls -l dist
+          pre=
+          case "$VERSION" in *-*) pre=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "Rocket88 toolchains $VERSION" --verify-tag $pre \
+            --notes "The Rocket88 GCC and Clang toolchains for Linux (x64), macOS (Apple silicon) and Windows (x64), and the MiSTeRocket SDK for C with its API reference. Each toolchain archive unpacks into one directory, with a README.txt; linking needs Python 3."

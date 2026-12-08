@@ -43,6 +43,7 @@ This repository is the home for C/C++ toolchain support for the [ROCKET88](https
 | 2026-12-07 | **The string functions compilers call, and the most used others, are hand-written in libr88rt and picolibc leaves its own out**: `memcpy` (with `memmove`), `memset`, `strlen`, `memcmp`, `strcmp`, `strncmp`, `strcpy` and `strchr`, one file each in `runtime/` (so a program can still define any other), replace `string.c`. The pointers stay in BC and DD, which `LDA`/`STA (BC)`/`(DD)` and 16-bit `INC`/`DEC` walk, with a count in EE; `memcpy` and `memset` do four bytes a turn. They are 10-13 times as fast as plain C loops (`memcpy` of 200 bytes: 2,300 cycles against 28,500). picolibc's `libc/machine/r88/meson.build` names them, which makes `libc/string` leave its own out: both drivers link libc before libr88rt in one group, so libc's would otherwise win. `tests/codegen/c/string.c` checks them against plain loops. |
 | 2026-12-07 | **`__far` access and Clang's `clz` are hand-written too**, the last of libr88rt's C: `runtime/far.s` maps the page once for a 16- or 32-bit value and steps to the next page only if the value straddles the window's end (2-6 times as fast as `far.c`; still putting slot 6's page back, which `tests/codegen/c/far.c` now checks), and `runtime/clang/clz.s` finds the first nonzero byte from the top (`tests/codegen/c/clz.c`). |
 | 2026-12-07 | **Clang's 32- and 64-bit shifts** by a variable count, or by a constant that isn't whole bytes, call `__ashlsi3` and the like, which are **hand-written** (`runtime/clang/shift.s`); by whole bytes they are inline. |
+| 2026-12-08 | **CI and releases.** The forks and the MiSTeRocket and ROCKET88 repositories are pinned by commit in `scripts/forks.txt` rather than as submodules (`scripts/get-forks.sh` clones them shallow beside this repository, as the build scripts expect). Every push builds binutils and runs everything but the compilers' tests; a tag `v*` builds the GCC and Clang toolchains for Linux x64, macOS arm64 and Windows x64 and the SDK package, tests them and publishes them as a GitHub Release. Each toolchain is one relocatable directory: GCC is configured without absolute paths to its tools (`R88_RELOCATABLE`) and with GMP, MPFR and MPC built in (MSYS2's DLLs, copied beside the programs, on Windows). The SDK for C has a hand-written API reference, `sdk-glue/API.md`, printed to PDF for the release. |
 | 2026-12-06 | **Rocket88 Computer programs run from its boot RAM** (`$F000-$FFFF`, loaded with the FPGA), its only way to run a program today. SDRAM programs, and banked code there (section 7.4), wait until something can load them (section 2.2). |
 
 ## Contents
@@ -464,7 +465,11 @@ MiSTeRocket's emulator, **mremu** (`misterocket/emu`), runs the tests: there is 
 7. *System*: C demos (a C port of `hello.asm` and a sprite demo) on mremu headless with screenshot comparison, then on a MiSTer.
 
 ### 12.3 CI
-GitHub Actions builds binutils, mremu, and each compiler fork at its pinned commit (with ccache), then runs layers 1–6. Compiler builds are slow, so run full builds nightly and run the binutils, emulator and runtime checks on every push.
+GitHub Actions builds from the commits `scripts/forks.txt` pins (`scripts/get-forks.sh` clones them shallow beside the checkout, where the build scripts and tests expect them):
+- **Every push and pull request** (`.github/workflows/check.yml`): binutils, mremu and r88asm; the SDK conversion's check and test; the encoding, ELF, link, bank packer and ROM tests; and the SDK package with its PDF, as an artifact.
+- **A tag `v*`** (`.github/workflows/release.yml`): `scripts/ci-build.sh` builds each package from nothing: the GCC and Clang toolchains on Linux x64 (Ubuntu 22.04, for an older glibc), macOS arm64 and Windows x64 (MSYS2 UCRT64), and the SDK package. `scripts/test-package.sh` unpacks each toolchain somewhere else, builds `examples/hello.c` and a `printf`/`double` program with it, and runs that on mremu (on Linux). On Linux the codegen and C library tests run with each compiler. Then the archives are published as the tag's GitHub Release. LLVM builds use ccache, kept between runs, as they take hours. Run by hand, the workflow builds and tests without publishing.
+
+Compiler builds are too slow for every push, so a change to a compiler fork is tested by its own build and the suites locally, and by the release workflow run by hand.
 
 ---
 
@@ -476,10 +481,6 @@ GCC has no out-of-tree backend mechanism, and LLVM experimental targets must be 
 r88-backends/
 ├── docs/            DESIGN.md (this file), ABI.md, ELF.md, ASM.md, BANKING.md
 ├── isa/             opcodes.tsv: the one opcode description both backends and gas are generated from
-├── upstream/        git submodules → forks, each on an `r88` branch
-│   ├── binutils-gdb
-│   ├── gcc
-│   └── llvm-project
 ├── runtime/         r88rt: helpers, far access, crt0, setjmp
 ├── bsp/             per-board linker scripts, the bank packer (r88-bank), headers, startup
 │   ├── misterocket/
@@ -489,12 +490,15 @@ r88-backends/
 │                    C headers and wrappers, and the conversion's tests
 ├── libc/            picolibc port files / build glue
 ├── tests/           encoding goldens, ABI matrix, banking tests, DejaGnu board files
-└── scripts/         build-binutils.sh, setup-autotools.sh (for changing the forks' configure
-                     scripts); later build-toolchain.sh (binutils → gcc stage1 → picolibc →
-                     gcc final; llvm + runtimes)
+├── examples/        hello.c, the MiSTeRocket hello demo in C
+├── .github/         CI: check.yml on every push, release.yml on a tag
+└── scripts/         build-binutils.sh, build-gcc.sh, build-llvm.sh, build-runtime.sh, build-libc.sh;
+                     forks.txt and get-forks.sh (the other repositories, pinned); ci-build.sh,
+                     package.sh, test-package.sh and make-pdf.py (releases);
+                     setup-autotools.sh (for changing the forks' configure scripts)
 ```
 
-- **Forks**: `SlithyMatt/binutils-gdb`, `SlithyMatt/gcc` and `SlithyMatt/llvm-project` on GitHub. Users clone these (or this repo with its submodules) and build with `scripts/build-toolchain.sh`. Prebuilt releases can come later.
+- **Forks**: `SlithyMatt/binutils-gdb`, `SlithyMatt/gcc`, `SlithyMatt/llvm-project` and `SlithyMatt/picolibc` on GitHub, beside this repository, at the commits `scripts/forks.txt` pins. Users download a release's toolchain, or clone the forks (`scripts/get-forks.sh`) and build with the scripts.
 - **Versions**: each fork's `r88` branch is based on the **newest stable release series**. None of the three projects has LTS releases, so the newest series stands in for one. Today that is:
 
   | Project | Series | Base | Latest release |
@@ -548,7 +552,7 @@ That completes M3b's exit criteria.
 - *The driver* links through `bsp/r88-ld` (`r88-bank`, then `r88-elf-ld`), with `crt0.o`, `libr88rt.a` and the scripts from GCC's tool directory; `scripts/build-runtime.sh` installs them there, built with GCC.
 - *Tests*: `tests/codegen/test_codegen.py --compiler gcc` runs the same programs as for Clang: `tests/codegen/c`, the banked program and the torture tests in `torture.txt`. GCC 16's testsuite lacks 7 of them (they are newer); of the rest, all pass but one, which calls `malloc` with GCC (Clang optimizes the call away) and waits for the C library: 1,254 at -O0 and 1,324 at -O2. Torture tests are compiled as `-std=gnu17`, since GCC 16 defaults to C23.
 - *Found on the way, outside the port*: far data in the flat layout ended up after `.data` (with no region, ld put `.far.data` in the first one that fits), and in the banked layout it had no place at all; it now has a `far` memory region in both. ld refused debugging information that refers into a bank; it now gets the address in the bank window. `tests/codegen/c/far.c`'s page-crossing check no longer depends on how variables are laid out.
-- *Still to do for M4's exit criteria*: CI, which doesn't exist yet (section 12.3), to track the pass rate.
+- *CI* (section 12.3): the release workflow runs the codegen tests with GCC on Linux. Its first green run completes M4's exit criteria.
 
 **M5 progress.** Under way.
 - *Startup* (`runtime/crt0.s`, section 11.3): crt0 clears `.bss`, copies `.data` (by DMA on MiSTeRocket, from its load image beyond 64 KB, so the OSD Reset starts clean), calls `__r88_board_init`, runs the constructors, and calls `main(0, NULL)` and `exit`. `_exit` stops mremu with the status. Every script has `.init_array`/`.fini_array` (with picolibc's `atexit` table last) and a heap for `malloc` (`__heap_start`/`__heap_end`: on MiSTeRocket, the image's RAM up to `$C000`, or `$A000` banked).
@@ -559,7 +563,7 @@ That completes M3b's exit criteria.
 - *Tests*: `tests/libc` runs `printf`, stdio (stdin included), the rest of the library (`malloc`, strings, `qsort`, `setjmp`, constructors, `atexit`) and float `printf` with each compiler at -O0 and -O2, and checks that `examples/hello.c`, the C port of `demo/hello.asm`, draws the same pictures as the assembly demo, frame for frame, with a button and a key pressed. All pass, so the exit criterion holds on mremu for both compilers. On Windows, `examples/hello.c` has been compiled with both compilers, and both builds have been tested successfully on a MiSTer. The float demo has been tested on hardware too.
 - *Runtime helpers*: all hand-written now (section 11.1, and the decision log): soft float, multiply and divide, the string functions, `__far` access, frame access, and for Clang shifts and `clz`. libr88rt has no C left in it but compiler-rt's `__powisf2` and `__powidf2` for Clang.
 - *Code size*: Clang spilled constants to the frame and reloaded them, since LLVM won't rematerialize an instruction that defines a physical register and every pseudo declared a def of the flags; the constant loads no longer do. Clang's code, compared with GCC's at -Os: picolibc 1.14 times the size (1.33 before), a sample of the torture tests (every tenth) 0.90 in total but 1.45 in the median, as small functions are still larger, and `tests/codegen/c` with hello 1.15 (0.86 at -O2). The rest of the gap (inlining at -Os, arguments built in pseudo-registers and copied, repeated loads of zero, stack slots reached through `__r88_ldf`/`__r88_stf`) waits for M7.
-- *Still to do*: CI.
+- *CI and releases* (section 12.3): every push runs the binutils, SDK, link, bank and ROM tests; a tag builds both toolchains for Linux, macOS and Windows and the SDK package, with the API reference for C (`sdk-glue/API.md`) as a PDF, tests them and publishes them.
 
 **Why binutils before either compiler**: GCC cannot emit objects without gas and ld, and the LLVM MC layer is easiest to verify byte for byte against an independent assembler. Banking also lives mostly in the linker, so it can be tested with hand-written assembly before either compiler exists. **Why LLVM's CodeGen is listed before GCC's**: GlobalISel and the llvm-mos precedent make LLVM the less risky route to a first working compiler, and ABI problems found there are cheaper to fix before the GCC port builds on them. This order can be swapped, or both can run in parallel with more contributors.
 

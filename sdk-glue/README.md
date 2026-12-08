@@ -8,6 +8,7 @@ The [MiSTeRocket](https://github.com/SlithyMatt/misterocket) SDK is written for 
 | [include/misterocket/io.h](include/misterocket/io.h) | Hardware registers (from `misterocket.inc`), **generated** |
 | [include/misterocket/sdk_defs.h](include/misterocket/sdk_defs.h) | The SDK's constants, settings and workspace variables, **generated** |
 | [include/misterocket/sdk.h](include/misterocket/sdk.h) | C prototypes for the SDK's routines |
+| [API.md](API.md) | The API reference for C programmers; releases have it as a PDF (`scripts/make-pdf.py`) |
 | [wrappers/](wrappers) | C wrappers for routines that report in the carry flag, and `div8_qr` |
 | [tools/](tools) | The converter, the checker that turns it back, and the tests |
 | [tests/](tests) | Test programs |

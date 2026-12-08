@@ -16,6 +16,21 @@ Status: **binutils done** (milestone M2), with the object format and C ABI froze
 | [tests/](tests) | Encoding tests (gas against r88asm), LLVM MC tests (llvm-mc against gas), ELF conformance tests, link and bank packer tests (programs run on mremu), ROM layout tests (run on the Verilog core), code generation tests (C programs compiled by Clang or GCC, run on mremu), and C library tests |
 | [scripts/](scripts) | Building the toolchain |
 
+## Releases
+Each release on the [Releases](https://github.com/SlithyMatt/r88-backends/releases) page has the toolchains built for Linux (x64), macOS (Apple silicon) and Windows (x64), ready to unpack and use:
+- `r88-gcc-VERSION-HOST`: binutils and `r88-elf-gcc`, with picolibc, the runtime and the MiSTeRocket SDK;
+- `r88-clang-VERSION-HOST`: binutils and Clang, with the same libraries;
+- `misterocket-sdk-c-VERSION.zip`: the MiSTeRocket SDK for C, with its [API reference](sdk-glue/API.md) as a PDF.
+
+Each toolchain unpacks into one directory that works from wherever it is put; its `README.txt` says how to use it. Linking needs Python 3, for the bank packer.
+
+## CI
+GitHub Actions builds from the commits of the other repositories that [scripts/forks.txt](scripts/forks.txt) pins: `scripts/get-forks.sh` clones them beside this repository, and `scripts/get-forks.sh --update` writes the checkouts' commits into it, to move the pins.
+- **Every push** ([check.yml](.github/workflows/check.yml)): binutils, mremu and r88asm, then the SDK conversion check and the encoding, ELF, link, bank packer and ROM tests, and the SDK package.
+- **A tag `v*`** ([release.yml](.github/workflows/release.yml)): both toolchains for the three hosts and the SDK package, each built from nothing by `scripts/ci-build.sh` and checked by `scripts/test-package.sh`, which unpacks it elsewhere, builds programs with it and runs one on mremu. On Linux the codegen and C library tests run with each compiler too. Then the packages are published as the tag's release. Run by hand, the workflow does the same without publishing.
+
+`scripts/ci-build.sh gcc|clang|sdk VERSION` does locally what a release job does, in `../r88-build`.
+
 ## Building binutils
 The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), based on binutils 2.47. Clone it beside this repository:
 ```

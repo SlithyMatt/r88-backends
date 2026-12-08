@@ -73,7 +73,7 @@ rm -f "$SYSROOT/lib/libr88rt.a"
 SDK=$HERE/sdk-glue
 for src in "$SDK"/libmisterocket/*.s "$SDK"/wrappers/*.s "$SDK"/glue/*.s; do
 	[ "$src" = "$SDK/libmisterocket/entry.s" ] && continue
-	"$TOOLS/r88-elf-as" -I "$SDK/libmisterocket" \
+	"$TOOLS/r88-elf-as" --noexecstack -I "$SDK/libmisterocket" \
 		-o "$TMP/sdk/$(basename "$(dirname "$src")")_$(basename "$src" .s).o" "$src"
 done
 rm -f "$SYSROOT/lib/libmisterocket.a"

@@ -7,8 +7,15 @@
 # SOURCE: the gcc checkout (default: ../gcc beside this repository).
 # PREFIX: where to install (default: ../r88-build/install), which must hold
 # the binutils already (scripts/build-binutils.sh). The build directory is
-# ../r88-build/gcc. GMP, MPFR and MPC come from Homebrew if it has them.
+# ../r88-build/gcc. GMP, MPFR and MPC are built with GCC if the source has
+# them (gmp, mpfr and mpc in it, from contrib/download_prerequisites), as
+# for a release, which then needs no libraries of the host's; otherwise
+# they come from Homebrew if it has them, or the system.
 # The manuals aren't built, so texinfo isn't needed.
+#
+# R88_RELOCATABLE=1 builds a GCC that can be moved, for a release: it finds
+# r88-elf-as and r88-elf-ld beside itself (its tool directory's as and ld)
+# rather than at the paths they have here.
 #
 # On Windows, run it in an MSYS2 UCRT64 shell. GCC's build programs
 # (gengtype, ...) are then native and can't open MSYS paths (/c/...), so
@@ -32,8 +39,10 @@ if [ ! -x "$PREFIX/bin/r88-elf-as$EXE" ]; then
 	echo "no binutils in $PREFIX: run scripts/build-binutils.sh first" >&2
 	exit 1
 fi
+WITH_TOOLS="--with-as=$PREFIX/bin/r88-elf-as$EXE --with-ld=$PREFIX/bin/r88-elf-ld$EXE"
+[ -n "$R88_RELOCATABLE" ] && WITH_TOOLS=
 LIBS=
-if command -v brew >/dev/null 2>&1; then
+if [ ! -e "$SRC/gmp" ] && command -v brew >/dev/null 2>&1; then
 	for lib in gmp:gmp mpfr:mpfr mpc:libmpc; do
 		dir=$(brew --prefix "${lib#*:}" 2>/dev/null) && LIBS="$LIBS --with-${lib%%:*}=$dir"
 	done
@@ -49,8 +58,7 @@ if [ ! -f config.status ]; then
 		--disable-libquadmath --disable-libgomp --disable-libatomic \
 		--disable-lto --disable-multilib --without-headers --with-newlib \
 		--enable-initfini-array \
-		--with-as="$PREFIX/bin/r88-elf-as$EXE" --with-ld="$PREFIX/bin/r88-elf-ld$EXE" \
-		$LIBS MAKEINFO=true
+		$WITH_TOOLS $LIBS MAKEINFO=true
 fi
 # libgcc.a is added to, not rewritten: remove it, so that functions
 # config/r88/t-r88 now leaves out (libr88rt's) don't linger in it

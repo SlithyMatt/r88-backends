@@ -1,0 +1,66 @@
+# On every push and pull request: what builds quickly. binutils, the
+# emulator and the assembler from the pinned repositories (scripts/forks.txt),
+# then the SDK's conversion, the encoding, ELF, link, bank packer and ROM
+# tests, and the SDK package with its API reference as a PDF. The compilers
+# take hours to build: release.yml builds them, on a tag.
+name: Check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bison flex libsdl2-dev iverilog
+          pip install markdown
+
+      - name: Get binutils, MiSTeRocket and ROCKET88 at the pinned commits
+        run: scripts/get-forks.sh binutils-gdb misterocket rocket88
+
+      - name: Build binutils
+        run: scripts/build-binutils.sh
+
+      - name: Build mremu and r88asm
+        run: |
+          make -C ../misterocket/emu
+          make -C ../rocket88/tools/r88asm
+
+      - name: The SDK's conversion is up to date and right
+        run: |
+          python3 sdk-glue/tools/convert_sdk.py --check
+          python3 sdk-glue/tools/test_conversion.py
+
+      - name: Encoding
+        run: python3 tests/encoding/test_encoding.py
+      - name: ELF
+        run: python3 tests/elf/test_elf.py
+      - name: Link
+        run: python3 tests/link/test_link.py
+      - name: Bank packer
+        run: python3 tests/bank/test_bank.py
+      - name: ROM layouts (on the Verilog core)
+        run: python3 tests/rom/test_rom.py
+
+      - name: The SDK package
+        run: scripts/package.sh sdk "ci-${GITHUB_SHA::7}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: misterocket-sdk-c
+          path: dist/*.zip

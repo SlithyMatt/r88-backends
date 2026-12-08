@@ -1,0 +1,13 @@
+# The commits of the other repositories this one builds with: the forks
+# (each on its r88 branch) and the MiSTeRocket and ROCKET88 repositories,
+# whose emulator, SDK, assembler and Verilog core the tests use.
+# scripts/get-forks.sh clones them beside this repository at these commits;
+# scripts/get-forks.sh --update writes the checkouts' commits here.
+#
+# name          repository                                       branch  commit
+binutils-gdb    https://github.com/SlithyMatt/binutils-gdb.git   r88     0acbaac815988e757a41c93f42551bec05ff400d
+gcc             https://github.com/SlithyMatt/gcc.git            r88     59b7dde090004a0a57ee8266debdec1dd17dfb17
+llvm-project    https://github.com/SlithyMatt/llvm-project.git   r88     01120dc4fcf2b9ec82cd6f0da22a57527a1aa81e
+picolibc        https://github.com/SlithyMatt/picolibc.git       r88     52fc291e2d7fd7ecf617632a6ea8d7ac09243397
+misterocket     https://github.com/SlithyMatt/misterocket.git    main    ea490ede889cec14f136e4e68e348faea45d1dc5
+rocket88        https://github.com/SlithyMatt/rocket88.git       main    f80583bb99ae9b9a4017113a2590c72e1e93045e

@@ -14,8 +14,8 @@
  *
  * The constants (IRQB_..., KEY_..., registers) and the workspace variables
  * (frames, joy_held, ...) are in <misterocket/sdk_defs.h> and
- * <misterocket/io.h>, generated from the SDK. See the SDK's README for what
- * each routine does.
+ * <misterocket/io.h>, generated from the SDK. sdk-glue/API.md in
+ * r88-backends (a PDF in the SDK package) says what each routine does.
  *
  * Interrupt handlers installed with irq_set and nmi_start are ordinary C
  * functions: the SDK's dispatcher saves what the CPU doesn't.

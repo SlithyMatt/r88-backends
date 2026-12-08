@@ -20,7 +20,7 @@ cd "$BUILD"
 if [ ! -f config.status ]; then
 	"$SRC/configure" --target=r88-elf --prefix="$PREFIX" \
 		--disable-gdb --disable-gdbserver --disable-sim --disable-nls \
-		--disable-gprofng MAKEINFO=true
+		--disable-gprofng --without-zstd MAKEINFO=true
 fi
 make -j"$JOBS" MAKEINFO=true all-gas all-ld all-binutils
 make MAKEINFO=true install-gas install-ld install-binutils
