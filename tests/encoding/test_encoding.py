@@ -101,6 +101,52 @@ def gas_bytes(tl, src, work, name):
     return open(b, "rb").read(), ""
 
 
+def relaxation_tests(tl, work):
+    """Relative JMP/JSR forms stay short when possible and widen safely."""
+    cases = [
+        ("short-forward", "jmpr target\ntarget:\nnop\n",
+         bytes([0x44, 0x00, 0x00])),
+        ("forward-limit", "jmpr target\n.space 127\ntarget:\nnop\n",
+         bytes([0x44, 0x7f]) + bytes(127) + bytes([0x00])),
+        ("forward-overflow", "jmpr target\n.space 128\ntarget:\nnop\n",
+         bytes([0x45, 0x83, 0x00]) + bytes(128) + bytes([0x00])),
+        ("backward-limit", "target:\n.space 126\njmpr target\n",
+         bytes(126) + bytes([0x44, 0x80])),
+        ("backward-overflow", "target:\n.space 127\njmpr target\n",
+         bytes(127) + bytes([0x45, 0x00, 0x00])),
+        ("call-short", "jsrr target\ntarget:\nrts\n",
+         bytes([0x4c, 0x00, 0xf2])),
+        ("call-overflow", "jsrr target\n.space 128\ntarget:\nrts\n",
+         bytes([0x4d, 0x83, 0x00]) + bytes(128) + bytes([0xf2])),
+    ]
+    for name, source, expected in cases:
+        src = os.path.join(work, name + ".s")
+        with open(src, "w") as f:
+            f.write(source)
+        got, msg = gas_bytes(tl, src, work, name)
+        check(got is not None, "%s assembles: %s" % (name, msg[:300]))
+        if got is not None:
+            check(got == expected,
+                  "%s encoding (expected %s, got %s)" %
+                  (name, expected.hex(), got.hex()))
+
+    asm, _, objcopy, objdump = tl
+    src = os.path.join(work, "unresolved-branches.s")
+    obj = os.path.join(work, "unresolved-branches.o")
+    with open(src, "w") as f:
+        f.write("jmpr external\njsrr external_function\n")
+    rc, msg = run([asm, "-o", obj, src])
+    check(rc == 0, "unresolved relative branches assemble: " + msg[:300])
+    if rc == 0:
+        rc, relocs = run([objdump, "-r", obj])
+        check(rc == 0 and relocs.count("R_R88_CALL16") == 2,
+              "unresolved relative branches widen to CALL16 relocations")
+        binary = os.path.join(work, "unresolved-branches.bin")
+        rc, msg = run([objcopy, "-O", "binary", "-j", ".text", obj, binary])
+        check(rc == 0 and open(binary, "rb").read() == bytes([0x45, 0, 0, 0x4d, 0, 0]),
+              "unresolved relative branches use absolute encodings")
+
+
 def disassembly_source(objdump, obj):
     """objdump -d turned back into assembly: the instruction text only."""
     rc, out = run([objdump, "-d", "-z", "--no-show-raw-insn", obj])
@@ -178,6 +224,8 @@ def main():
         check(shown == [".byte $01\t; nop", ".byte $04, $99\t; nop", ".byte $05, $34, $12\t; nop",
                         ".byte $FF\t; nop"],
               "undocumented NOPs disassemble as .byte (got %r)" % shown)
+
+    relaxation_tests(tl, work)
 
     print("%d passed, %d failed" % (passed, len(failures)))
     sys.exit(1 if failures else 0)

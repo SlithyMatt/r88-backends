@@ -284,7 +284,7 @@ ERRORS = [
     ("\tlda #256\n", "value doesn't fit in a byte"),
     ("\tlda #-129\n", "value doesn't fit in a byte"),
     ("\tlda $10000\n", "value doesn't fit in 16 bits"),
-    ("\tjmpr far\n\t.fill 200, 1, 0\nfar:\n", "out of range"),
+    ("\tjpnz far\n\t.fill 200, 1, 0\nfar:\n", "out of range"),
     ("\tfrob\n", "unknown instruction"),
     ("\tinc #1\n", "can't take that operand"),
     ("\tlda #1, b\n", "unexpected token"),
