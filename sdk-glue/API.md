@@ -56,12 +56,24 @@ uint8_t tile = level_map[i];        /* maps the page in and out for each access 
 ```
 Each access maps a page into slot 6 and puts it back. To move far data in bulk (into VRAM, say), `phys_copy` is much faster: a far address `a` is in page `a >> 13`, at offset `a & 0x1FFF`.
 
+For a sequential byte loop, `<misterocket/far_iter.h>` provides an opt-in iterator that maps the starting page once and remaps only at 8 KB boundaries:
+```c
+r88_far_iter_t it;
+uint32_t sum = 0;
+r88_far_iter_begin(&it, (uint32_t)level_map);
+for (uint16_t i = 0; i < 40000; ++i)
+    sum += r88_far_iter_read8(&it);
+r88_far_iter_end(&it);
+```
+`r88_far_iter_write8` stores and advances in the same way. Always pair begin and end; do not let other code remap slot 6 while an iterator is active. Nested iterators and ordinary far-access helpers are safe when properly nested, because they restore the page they found.
+
 ## The headers
 | Header | |
 |---|---|
 | `<misterocket/sdk.h>` | The SDK's routines. Includes the other two. |
 | `<misterocket/sdk_defs.h>` | The SDK's constants (`IRQB_`, `KEY_`, `KMOD_`), its settings, and its workspace variables (`frames`, `joy_pressed`...). |
 | `<misterocket/io.h>` | The hardware's registers and bits, with `MR_IO8(addr)` and `MR_IO16(addr)` to read and write them. |
+| `<misterocket/far_iter.h>` | The opt-in sequential byte iterator for `__far` data. |
 
 `io.h` and `sdk_defs.h` are generated from the SDK's own `misterocket.inc` and `sdk.inc`, so the names and values are the same as in assembly. Reaching a register directly:
 ```c

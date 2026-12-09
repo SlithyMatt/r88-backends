@@ -319,7 +319,7 @@ The compilers don't need to know about banks. Banking happens at link time, and 
 ### 7.3 Far data
 - **`__far` qualifier** (a GCC named address space, and a Clang `address_space(1)` with a `__far` macro): a 32-bit pointer holding a **linear address = page × `$2000` + offset**. For SDRAM, that is the physical address. Pages `$8000+` (VRAM, Save RAM, …) get linear addresses ≥ `$1000_0000`, so a far pointer can reach anything the MMU can map, and ordinary pointer arithmetic crosses page boundaries correctly.
 - **Far objects** (`__far const uint8_t level1[] = {…}`) go in `.far.rodata`/`.far.data`, with **VMA = LMA = their linear address** above the first 64 KB. A far pointer to one is a plain `R_R88_32`, so no special relocation is needed. The CPU never touches these sections at their VMA.
-- **Access** goes through runtime helpers (`__far_read8/16/32`, `__far_write8/16/32`) that map the page into the data window, access it, and restore the window's previous page, so they are safe in interrupts and nest with SDK routines. Loops over far data get a cheaper form later: map once, walk a near pointer within the page, remap at page crossings.
+- **Access** goes through runtime helpers (`__far_read8/16/32`, `__far_write8/16/32`) that map the page into the data window, access it, and restore the window's previous page, so they are safe in interrupts and nest with SDK routines. Sequential byte loops can use `<misterocket/far_iter.h>` to map once, walk the window, remap at page crossings, and restore the prior page at the end.
 - **Bulk copies** (`memcpy_far`, `memset_far`) use MiSTeRocket DMA through the same mechanism as the SDK's `phys_copy`.
 
 ### 7.4 Rocket88 Computer
@@ -327,7 +327,7 @@ Same model, with **banked code and far data both in v1**:
 - **The window:** there is one 16 KB window at `$8000-$BFFF`, selected by the 8-bit `BANK` register (`$FE48`). Bank *n* is SDRAM `$8000 + n × $4000`, so bank 0 makes the first 48 KB flat. The linker script sets `__bank_page_base = 0x8000` and `__bank_page_shift = 14` (section 4).
 - **The main code bank** is `$0000-$7FFF` plus the top of memory, and code banks are banks 1–255.
 - **Not yet:** this needs programs in SDRAM, which wait for a loader (section 2.2). ld's stubs already handle the 8-bit `BANK` register (`__bank_select_width = 1`).
-- **Code and far data share the window.** The far-data helpers (in the main bank) save `BANK`, map the data, access it, and map the caller's code back before they return, so banked code can use far data. The far-loop optimization of section 7.3 is not used in banked code there.
+- **Code and far data share the window.** The far-data helpers (in the main bank) save `BANK`, map the data, access it, and map the caller's code back before they return, so banked code can use far data. The MiSTeRocket iterator API in section 7.3 does not support banked code on this board.
 
 ---
 
@@ -422,7 +422,7 @@ Because the ABI matches the SDK, C calls SDK routines directly. The SDK is writt
   - `.byte "…"` becomes `.ascii`, `.word` becomes `.2byte`, and `.res` becomes `.skip`.
   - `.fill` gets GNU's repeat/size/value arguments.
   - Macro parameters become `\name`, macro-local labels become `.Lname\@`, and macro arguments are written without spaces.
-- **C headers.** `include/misterocket/io.h` (registers) and `sdk_defs.h` (constants, settings, workspace variables) are generated. `sdk.h` (prototypes) is written by hand, with each argument's register noted. Wrappers return the carry results as `bool` (section 6.3), and `div8_qr` returns div8's two results as a struct.
+- **C headers.** `include/misterocket/io.h` (registers) and `sdk_defs.h` (constants, settings, workspace variables) are generated. `sdk.h` (prototypes) is written by hand, with each argument's register noted; `far_iter.h` provides the opt-in M7 sequential far-data iterator. Wrappers return the carry results as `bool` (section 6.3), and `div8_qr` returns div8's two results as a struct.
 - **C name clashes.** The SDK's random number routine is `sdk_rand`, renamed from `rand` in the SDK itself so it can't clash with the C library's `rand`.
 - **Startup.** `entry.s` (the jump at `$0000`) and `_sdk_start` start hand-written GNU-syntax programs. For C, crt0 (M5) will do what `_sdk_start` does (stack, RAM clear, vectors, `sdk_rand` seed, frame IRQ) as well as the C runtime's own setup.
 - **How it is checked** (`tools/test_conversion.py`), since there is no r88 GNU assembler yet:
@@ -527,7 +527,7 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 | **M4** | GCC (done) | `config/r88`, LRA, named address space, `bank`, libgcc, the `r88-elf-gcc` driver | The same subset and banked program pass. Torture-test pass rate tracked in CI. |
 | **M5** | Runtime, libc and SDK (done) | r88rt, picolibc port, crt0, float/double, libmisterocket with C (its conversion is done ahead of time) | `printf` hello world and a C port of `demo/hello.asm` run on mremu and a MiSTer, from **both** compilers. |
 | **M6** | Interop and conformance (done) | GCC/Clang/assembly ABI matrix, banking stress tests, C++ (freestanding, no exceptions or RTTI to start) | Testing successful: 5,570 checks pass with 0 failures, including 2,615 torture/codegen cases for each compiler, interop, banking, C library and ABI/ELF conformance. |
-| **M7** | Optimization | Call-count profiles from mremu for `r88-bank --profile` (implemented), static frame overlay (implemented, opt-in), branch and JMP relaxation (implemented), peepholes, far-access loop optimization, float routine tuning, benchmarks (CoreMark-style, Dhrystone, a C game) | Measurable size and cycle wins tracked per commit. |
+| **M7** | Optimization | Call-count profiles from mremu for `r88-bank --profile` (implemented), static frame overlay (implemented, opt-in), branch and JMP relaxation (implemented), peepholes (implemented), far-access loop iterator (implemented, opt-in), float routine tuning (pending), benchmarks (CoreMark-style, Dhrystone, a C game, far access) | Measurable size and cycle wins tracked per commit. |
 | **M8** | Debugging (optional) | DWARF line tables (bank-aware: banked code shares VMAs, so debug info uses LMA), then a GDB stub in mremu | Source-level stepping, including in banked code. |
 | **M9** | Optional extras | LLD port, banking data as well as code, Rust via the LLVM target, the first ISA extension once one is defined | As desired. |
 
@@ -610,6 +610,18 @@ Benchmarks use the same `-O2`, static-frame options, and mremu settings as optim
 | Starfall game | 23,560,945 → 23,492,207; **−0.29%** | 27,727,684 → 27,550,948; **−0.64%** | 848,188,457 |
 
 Total `.text` bytes (before → after) were GCC 13,435 → 13,431 for CoreMark-style, 12,115 → 12,107 for Dhrystone-style, and 23,055 → 22,951 for Starfall; Clang 17,641 → 17,625, 14,189 → 14,137, and 33,138 → 32,955, respectively. Results are unchanged or improved in every cycle workload, with smaller text in all six builds.
+
+**M7 optimization 7: sequential far-access loops (opt-in).** `<misterocket/far_iter.h>` provides an inline byte iterator that saves the slot-6 page, maps the starting page once, accesses bytes through the mapped window, changes pages only when crossing an 8 KB boundary, and restores the saved mapping at the end. Callers must pair `r88_far_iter_begin` with `r88_far_iter_end` and must not let other code remap slot 6 during the active iteration. This is explicit rather than an automatic compiler loop transform. `tests/codegen/c/far.c` covers reads and writes across a page boundary, mapping restoration, and nested iterators; it passes with both compilers at `-O0` and `-O2`.
+
+The far-access benchmark sums a 4,096-byte far array for eight scans, with the data initialization outside the timed region. Both paths produce checksum 4,177,920. Results use `-O2`, opt-in static frames, and mremu with `--headless --no-save --semihost --fixed-random 1`; repeated runs matched:
+
+| Workload | GCC cycles (per scan; helper → iterator, change) | Clang cycles (per scan; helper → iterator, change) | Checksum |
+|---|---:|---:|---:|
+| 4,096-byte far-array sum (8 scans) | 22,567,257 (2,820,907) → 7,239,269 (904,908); **−67.9%** | 12,367,934 (1,545,991) → 6,647,631 (830,953); **−46.2%** | 4,177,920 |
+
+The comparison binary contains both implementations, so its total `.text` size is not a before/after size measurement. The iterator is opt-in and adds code only to loops that use it.
+
+**M7 completion assessment (2026-12-09).** The core profiling, frame overlay, branch relaxation, peepholes, far-access iteration, and integer/game benchmark work are implemented and documented. M7 is not complete against the current milestone checklist: float routine tuning is still pending, and the existing floating-point codegen tests establish correctness rather than performance. Keep M7 open until float routines are tuned and benchmarked, or explicitly defer that deliverable and revise the milestone scope.
 
 **M2 progress.** Done: the `r88` branch of binutils 2.47 with bfd (`elf32-r88`, all ELF.md relocations including PAGE), opcodes (table generated from `isa/opcodes.tsv`, disassembler), gas, ld (a default emulation), readelf and objcopy; `bsp/misterocket/misterocket.ld` (flat); `tests/encoding` (every instruction in every form: gas and r88asm give the same bytes, and objdump's output assembles back to them); and `tests/link` (all of libmisterocket assembles with gas, and a program linked against `libmisterocket.a` runs on mremu with `--semihost`). Also done: bank stubs and the bank-crossing checks in ld, tested by a program with two code banks that runs on mremu while an NMI calls banked code through the stubs (`tests/link/banked.s`). Also done: the bank packer, `bsp/r88-bank`, with the banked MiSTeRocket template; `tests/bank` packs a generated 90 KB program, part of it from an archive, into the main bank and ten code banks, and runs it on mremu. Also done: `bsp/rom/rom.ld` and `bsp/r88computer/r88computer.ld`, tested by `tests/rom`, which runs a program linked with each on the ROCKET88 Verilog core (`tb_program.v`, under Icarus Verilog). Last, ELF and the ABI are frozen as v0 ([ELF.md](ELF.md), [ABI.md](ABI.md)): objects carry the ABI version in `e_flags`, ld enforces the field ranges and flag rules ELF.md gives, and `tests/elf` checks every relocation's number, value and range against it. That completes M2. The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), a fork of the gnutools/binutils-gdb mirror.
 

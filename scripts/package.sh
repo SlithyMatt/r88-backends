@@ -240,7 +240,7 @@ documentation:
 
   docs/MiSTeRocket_SDK_C_API.pdf   the API reference (docs/API.md, as Markdown)
   examples/hello.c                 the MiSTeRocket hello demo in C
-  include/misterocket/             the headers: sdk.h, sdk_defs.h, io.h
+  include/misterocket/             the headers: sdk.h, sdk_defs.h, io.h, far_iter.h
   lib/libmisterocket.a             the library, with the default settings
   src/                             its sources, to build it with other
                                    settings (see "Settings" in the reference)

@@ -131,6 +131,20 @@ The benchmark runs 512 scripted updates by default, including game logic, sprite
 ```
 Each benchmark links picolibc for its report. Convert each ELF with `r88-elf-objcopy -O binary` and run the resulting `.R88` file in `mremu --headless --semihost --no-save`. `COREMARK_ITERATIONS` (default 10) and `DHRYSTONE_ITERATIONS` (default 1000) can be overridden with `-D`; compare builds using identical iteration counts and compiler options.
 
+`examples/far_access.c` compares ordinary `__far` indexing with the sequential
+byte iterator in `<misterocket/far_iter.h>`. The iterator maps slot 6 once,
+walks the mapped window, changes pages only at 8 KB boundaries, and restores
+the prior mapping at `r88_far_iter_end`; always pair each begin with an end,
+and do not let other code remap slot 6 while the iterator is active.
+```
+../r88-build/install/bin/r88-elf-gcc -O2 -mstatic-frames -o far-access-gcc.elf examples/far_access.c
+../r88-build/llvm/bin/clang --target=r88 -O2 -mllvm -r88-static-frames -o far-access-clang.elf examples/far_access.c
+../r88-build/install/bin/r88-elf-objcopy -O binary far-access-gcc.elf far-access-gcc.R88
+../r88-build/install/bin/r88-elf-objcopy -O binary far-access-clang.elf far-access-clang.R88
+../misterocket/emu/mremu --headless --no-save --semihost --fixed-random 1 far-access-gcc.R88
+../misterocket/emu/mremu --headless --no-save --semihost --fixed-random 1 far-access-clang.R88
+```
+
 ## Building on Windows
 binutils, GCC, LLVM and picolibc build on Windows in an [MSYS2](https://www.msys2.org) UCRT64 shell (`winget install MSYS2.MSYS2`), which has the tools they need:
 ```

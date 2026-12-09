@@ -2,6 +2,8 @@
    64 KB (.far.rodata, .far.data), reached through 32-bit far pointers.
    main returns 0, or the number of the first check that failed. */
 
+#include <misterocket/far_iter.h>
+
 typedef unsigned char u8;
 typedef unsigned int u16;
 typedef unsigned long u32;
@@ -26,6 +28,16 @@ u16 sum(const __far u8 *p, u8 n) {
   u16 s = 0;
   while (n--)
     s += *p++;
+  return s;
+}
+
+static u16 sum_iter(const __far u8 *p, u16 n) {
+  r88_far_iter_t iter;
+  u16 s = 0;
+  r88_far_iter_begin(&iter, (u32)p);
+  while (n--)
+    s += r88_far_iter_read8(&iter);
+  r88_far_iter_end(&iter);
   return s;
 }
 
@@ -56,6 +68,24 @@ int main(void) {
      after a value that straddles two pages */
   volatile u16 *slot6 = (volatile u16 *)0xFE0C;
   u16 page = *slot6;
+  CHECK(11, sum_iter((const __far u8 *)edge, 2) == 0x1AD);
+  r88_far_iter_t iter;
+  r88_far_iter_begin(&iter, edge);
+  r88_far_iter_write8(&iter, 0xDE);
+  r88_far_iter_write8(&iter, 0xAD);
+  r88_far_iter_end(&iter);
+  CHECK(12, *slot6 == page && *w == 0xADDE);
+  r88_far_iter_t outer, inner;
+  r88_far_iter_begin(&outer, (u32)table);
+  u8 first = r88_far_iter_read8(&outer);
+  u8 helper = *(const __far u8 *)edge;
+  r88_far_iter_begin(&inner, edge);
+  u8 nested = r88_far_iter_read8(&inner);
+  r88_far_iter_end(&inner);
+  u8 second = r88_far_iter_read8(&outer);
+  r88_far_iter_end(&outer);
+  CHECK(13, first == 1 && helper == 0xDE && nested == 0xDE &&
+               second == 2 && *slot6 == page);
   __far u32 *l = (__far u32 *)(edge - 1);
   *l = 0x01020304ul;
   CHECK(10, *slot6 == page && *l == 0x01020304ul && *slot6 == page &&

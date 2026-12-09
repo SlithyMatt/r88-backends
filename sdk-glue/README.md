@@ -1,6 +1,6 @@
 # sdk-glue: the MiSTeRocket SDK for the GNU toolchain and C
 
-The [MiSTeRocket](https://github.com/SlithyMatt/misterocket) SDK is written for r88asm. This directory turns it into **libmisterocket**, the same library in GNU assembler syntax for `r88-elf-as` and `r88-elf-ld`, with headers so C programs can call it. The misterocket repository stays the source of truth: nothing here is edited by hand except the tools, the wrappers, `sdk.h` and the tests.
+The [MiSTeRocket](https://github.com/SlithyMatt/misterocket) SDK is written for r88asm. This directory turns it into **libmisterocket**, the same library in GNU assembler syntax for `r88-elf-as` and `r88-elf-ld`, with headers so C programs can call it. The misterocket repository stays the source of truth: nothing here is edited by hand except the tools, wrappers, `sdk.h`, `far_iter.h` and tests.
 
 | Path | |
 |---|---|
@@ -8,6 +8,7 @@ The [MiSTeRocket](https://github.com/SlithyMatt/misterocket) SDK is written for 
 | [include/misterocket/io.h](include/misterocket/io.h) | Hardware registers (from `misterocket.inc`), **generated** |
 | [include/misterocket/sdk_defs.h](include/misterocket/sdk_defs.h) | The SDK's constants, settings and workspace variables, **generated** |
 | [include/misterocket/sdk.h](include/misterocket/sdk.h) | C prototypes for the SDK's routines |
+| [include/misterocket/far_iter.h](include/misterocket/far_iter.h) | Sequential byte access to `__far` data |
 | [API.md](API.md) | The API reference for C programmers; releases have it as a PDF (`scripts/make-pdf.py`) |
 | [wrappers/](wrappers) | C wrappers for routines that report in the carry flag, and `div8_qr` |
 | [tools/](tools) | The converter, the checker that turns it back, and the tests |
