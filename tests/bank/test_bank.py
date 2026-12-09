@@ -34,6 +34,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 WORKSPACE = os.path.dirname(REPO)
 LIB = os.path.join(REPO, "sdk-glue", "libmisterocket")
 PACKER = os.path.join(REPO, "bsp", "r88-bank")
+PROFILE = os.path.join(REPO, "bsp", "r88-profile")
 FLAT = os.path.join(REPO, "bsp", "misterocket", "misterocket.ld")
 
 N, PAD, ROUNDS = 63, 1500, 40
@@ -346,6 +347,38 @@ def main():
     check(out == "ok\n", "it prints ok on mremu (got %r)" % out)
     check(rc == 0, "it exits with code 0 (got %d; see the CHECKs in this file)" % rc)
 
+    raw_profile = os.path.join(work, "calls.raw")
+    symbol_profile = os.path.join(work, "calls.txt")
+    profile_map = os.path.join(work, "profile.map")
+    profile_script = os.path.join(work, "profile.ld")
+    rc, out, err = run([emu, "--headless", "--no-save", "--semihost", "--frames", "3000",
+                        "--profile", raw_profile, r88])
+    check(rc == 0 and out == "ok\n" and os.path.exists(raw_profile),
+          "mremu records physical call targets: " + err)
+    if rc == 0 and os.path.exists(raw_profile):
+        rc, _, err = run([sys.executable, PROFILE, elf, raw_profile, "-o", symbol_profile])
+        check(rc == 0, "r88-profile resolves targets to ELF symbols: " + err)
+        if rc == 0:
+            counts = dict((line.split()[1], int(line.split()[0]))
+                          for line in open(symbol_profile))
+            check(counts.get("hot") == ROUNDS * N + 1,
+                  "the profile counts all calls to hot (%s)" % counts.get("hot"))
+            check(counts.get("f40") == ROUNDS + 1,
+                  "the profile resolves a function in a bank (%s)" % counts.get("f40"))
+            check(counts.get("leaf_nmi", 0) > 0,
+                  "the profile resolves a uniquely named local function")
+            rc, _, err = run([sys.executable, PACKER, "--profile", symbol_profile,
+                              "--map", profile_map, "-o", profile_script] + inputs)
+            check(rc == 0, "r88-bank accepts the converted profile: " + err)
+            if rc == 0:
+                report_text = open(profile_map).read()
+                check(re.search(r"\b%d calls\s+.*\(\.text\.hot\)" % (ROUNDS * N + 1),
+                                report_text),
+                      "r88-bank reports the profiled hot-call count")
+                check(re.search(r"\b%d calls\s+.*\(\.text\.leaf_nmi\)" %
+                                counts["leaf_nmi"], report_text),
+                      "r88-bank applies a local-function profile")
+
     # A program that fits gets the flat script
     small = os.path.join(work, "small.ld")
     with open(os.path.join(work, "tiny.s"), "w") as f:
@@ -354,6 +387,95 @@ def main():
     rc, _, err = run([sys.executable, PACKER, "-o", small, entry, os.path.join(work, "tiny.o"), sdklib])
     check(rc == 0 and open(small).read() == open(FLAT).read(),
           "a program that fits gets the flat script: " + err)
+
+    # Independent static frames can share an overlay; the caller's frame stays
+    # separate while either callee is active.
+    frames_s = os.path.join(work, "frames.s")
+    frames_o = os.path.join(work, "frames.o")
+    frames_ld = os.path.join(work, "frames.ld")
+    with open(frames_s, "w") as f:
+        f.write("""
+	.section .text.main,"ax"
+	.globl main
+	.type main,@function
+main:	jsr first
+	jsr second
+	rts
+	.section .text.first,"ax"
+	.type first,@function
+first:	jsr .Lfirst_local
+	rts
+.Lfirst_local:	rts
+	.section .text.second,"ax"
+	.type second,@function
+second:	rts
+	.section .r88.frame.main,"aw",@nobits
+.Lframe_main:	.space 8
+	.section .r88.frame.first,"aw",@nobits
+.Lframe_first:	.space 4
+	.section .r88.frame.second,"aw",@nobits
+.Lframe_second:	.space 4
+	.section .r88.callgraph,"",@progbits
+	.4byte main
+	.4byte .Lframe_main
+	.4byte 8
+	.4byte 1
+	.4byte first
+	.4byte .Lframe_first
+	.4byte 4
+	.4byte 1
+	.4byte second
+	.4byte .Lframe_second
+	.4byte 4
+	.4byte 1
+""")
+    rc, _, err = run([t["as"], "-o", frames_o, frames_s])
+    check(rc == 0, "static-frame fixture assembles: " + err)
+    if rc == 0:
+        rc, _, err = run([sys.executable, PACKER, "-o", frames_ld, "--entry", "main",
+                          frames_o])
+        overlay_text = open(frames_ld).read() if rc == 0 else ""
+        overlay_groups = re.findall(
+            r"OVERLAY [^\n]+\n  \{\n(.*?)\n  \} > ram", overlay_text, re.S)
+        shared = any(".r88.frame.first" in group and ".r88.frame.second" in group
+                     for group in overlay_groups)
+        separate = (len(overlay_groups) == 2 and
+                    any(".r88.frame.main" in group for group in overlay_groups) and shared)
+        check(rc == 0 and separate,
+              "static-frame overlay keeps caller separate and overlays sibling callees: " + err)
+
+    unsafe_s = os.path.join(work, "unsafe-frames.s")
+    unsafe_o = os.path.join(work, "unsafe-frames.o")
+    unsafe_ld = os.path.join(work, "unsafe-frames.ld")
+    with open(unsafe_s, "w") as f:
+        f.write("""
+	.section .text.main,"ax"
+	.globl main
+	.type main,@function
+main:	jsr helper
+	rts
+	.section .text.helper,"ax"
+	.type helper,@function
+helper:	rts
+	.section .r88.frame.main,"aw",@nobits
+.Lunsafe_frame_main:	.space 4
+	.section .r88.callgraph,"",@progbits
+	.4byte main
+	.4byte .Lunsafe_frame_main
+	.4byte 4
+	.4byte 1
+	.4byte helper
+	.4byte 0
+	.4byte 0
+	.4byte 2
+""")
+    rc, _, err = run([t["as"], "-o", unsafe_o, unsafe_s])
+    check(rc == 0, "dynamic indirect-call fixture assembles: " + err)
+    if rc == 0:
+        rc, _, err = run([sys.executable, PACKER, "-o", unsafe_ld, "--entry", "main",
+                          unsafe_o])
+        check(rc != 0 and "reaches an indirect call" in err,
+              "static callers reject dynamic callees with indirect calls")
 
     # A function bigger than a code bank goes in the main bank, where the
     # rest of the code can't, so that it's banked

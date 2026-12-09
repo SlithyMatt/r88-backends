@@ -28,7 +28,8 @@ in assembly).
 
 Without a profile, a function's calls are counted from its call sites.
 --profile FILE takes the counts from a run instead: lines of
-"count symbol", such as r88run will write.
+"count symbol", such as bsp/r88-profile converts from mremu's physical
+call-target profile.
 
 Only the Python standard library is needed.
 """
@@ -98,6 +99,7 @@ class Object:
         self.by_index = {}          # section index -> Unit
         self.syms = []              # (name, value, type, bind, shndx)
         self.relas = []             # (section index, [(offset, type, sym, addend)])
+        self.callgraph = []         # (function Unit, frame Unit, size, flags)
         self.parse(data)
 
     def parse(self, d):
@@ -114,6 +116,7 @@ class Object:
             base = shdrs[i][4] + off
             return d[base:d.index(b"\0", base)].decode("latin-1")
 
+        callgraph_sections = []
         for i, (name, typ, flags, _, off, size, link, info, _, _) in enumerate(shdrs):
             sname = strtab(shstrndx, name)
             if typ == SHT_SYMTAB:
@@ -131,6 +134,30 @@ class Object:
                                                  typ != SHT_NOBITS)
                 u.size += size      # two sections of one name: ld can't tell them apart
                 self.by_index[i] = u
+            if sname == ".r88.callgraph":
+                callgraph_sections.append((i, off, size))
+
+        for secidx, off, size in callgraph_sections:
+            if size % 16:
+                raise Error("%s: malformed .r88.callgraph size" % self.display)
+            relocs = {r[0]: r[2] for target, entries in self.relas if target == secidx
+                      for r in entries}
+            for record in range(0, size, 16):
+                fnidx = relocs.get(record)
+                frameidx = relocs.get(record + 4)
+                frame_size, flags = struct.unpack_from("<II", d, off + record + 8)
+                if fnidx is None or fnidx >= len(self.syms):
+                    raise Error("%s: .r88.callgraph record has no function relocation" %
+                                self.display)
+                fn = self.by_index.get(self.syms[fnidx][4])
+                frame = self.by_index.get(self.syms[frameidx][4]) if frameidx is not None else None
+                if fn is None or (frame_size and frame is None):
+                    raise Error("%s: .r88.callgraph refers to a missing function or frame" %
+                                self.display)
+                if frame is not None and frame.size != frame_size:
+                    raise Error("%s: .r88.callgraph frame size does not match its section" %
+                                self.display)
+                self.callgraph.append((fn, frame, frame_size, flags))
 
     def defined(self):
         """Global definitions: (name, Unit or None, value, type, weak)."""
@@ -298,8 +325,112 @@ def reachable(roots, stop=()):
     return seen
 
 
+def frame_overlays(units, objs):
+    """Validate static-frame call safety and greedily overlay non-live frames."""
+    records = [record for obj in objs for record in obj.callgraph]
+    if not records:
+        return []
+
+    frames, flags_by_fn = {}, {}
+    for fn, frame, size, flags in records:
+        if fn in frames:
+            raise Error("%s has duplicate static-frame metadata" % fn.label())
+        frames[fn] = frame
+        flags_by_fn[fn] = flags
+
+    for unit in units:
+        for typ, target, _, is_func, name in unit.refs:
+            if (target in frames and frames[target] is not None and is_func
+                    and typ not in (R_CALL16, R_PCREL8)):
+                raise Error("%s is address-taken; static frames are unsafe" % name)
+
+    calls = {u: set() for u in units if u.code}
+    for unit in calls:
+        for typ, target, _, is_func, _ in unit.refs:
+            if is_func and typ in (R_CALL16, R_PCREL8) and target in calls:
+                calls[unit].add(target)
+
+    # A direct-call cycle containing any static frame would reuse that frame
+    # while its previous activation is still live.
+    visiting, visited = set(), set()
+
+    def check_cycle(unit, path):
+        if unit in visiting:
+            cycle = path[path.index(unit):]
+            if any(frames.get(node) is not None for node in cycle):
+                raise Error("recursive call path contains a static frame: %s" %
+                            " -> ".join(node.label() for node in cycle))
+            return
+        if unit in visited:
+            return
+        visiting.add(unit)
+        path.append(unit)
+        for target in calls.get(unit, ()):
+            check_cycle(target, path)
+        path.pop()
+        visiting.remove(unit)
+        visited.add(unit)
+
+    for unit in calls:
+        check_cycle(unit, [])
+
+    interrupt_reachable = reachable([u for u in units if u.name == ".vectors"])
+    if any(frame is not None and fn in interrupt_reachable
+           for fn, frame in frames.items()):
+        raise Error("an interrupt can reach a static frame")
+
+    frame_units = [frame for frame in frames.values() if frame is not None]
+    if not frame_units:
+        return []
+
+    for fn, frame in frames.items():
+        if frame is None:
+            continue
+        seen, todo = set(), [fn]
+        while todo:
+            target = todo.pop()
+            if target in seen:
+                continue
+            seen.add(target)
+            flags = flags_by_fn.get(target, 0)
+            if flags & 2:
+                raise Error("%s reaches an indirect call in %s; static frames are unsafe"
+                            % (fn.label(), target.label()))
+            if flags & 4:
+                raise Error("%s reaches interrupt function %s; static frames are unsafe"
+                            % (fn.label(), target.label()))
+            todo.extend(calls.get(target, ()))
+
+    interference = {frame: set() for frame in frame_units}
+    for fn, frame in frames.items():
+        if frame is None:
+            continue
+        seen, todo = set(), list(calls.get(fn, ()))
+        while todo:
+            target = todo.pop()
+            if target in seen:
+                continue
+            seen.add(target)
+            other = frames.get(target)
+            if other is not None and other is not frame:
+                interference[frame].add(other)
+                interference[other].add(frame)
+            todo.extend(calls.get(target, ()))
+
+    colors = []
+    for frame in sorted(frame_units, key=lambda u: (-u.size, u.label())):
+        for color in colors:
+            if all(other not in interference[frame] for other in color):
+                color.append(frame)
+                break
+        else:
+            colors.append([frame])
+    return colors
+
+
 def plan(objs, defs, board, args, log):
     units = [u for o in objs for u in o.units.values()]
+    args.frame_groups = frame_overlays(units, objs)
     roots = [u for u in units if u.name in (".text.entry", ".vectors")]
     for s in [args.entry] + args.undefined:
         if s in defs and defs[s][0] is not None:
@@ -323,12 +454,13 @@ def plan(objs, defs, board, args, log):
             if typ in (R_CALL16, R_PCREL8) and t is not u and t.code:
                 t.calls_in += 1
     if args.profile:
-        for u in code:
+        profiled_units = profile_units(objs, defs)
+        for u in set(profiled_units.values()):
             u.calls_in = 0
         for line in open(args.profile):
             f = line.split()
-            if len(f) == 2 and f[0].isdigit() and f[1] in defs and defs[f[1]][0] is not None:
-                defs[f[1]][0].calls_in += int(f[0])
+            if len(f) == 2 and f[0].isdigit() and f[1] in profiled_units:
+                profiled_units[f[1]].calls_in += int(f[0])
 
     def pin(u, where, why):
         if u.pin is not None and u.pin != where:
@@ -541,9 +673,21 @@ def pack(groups, board, log):
 # ---------------------------------------------------------------------------
 # Output
 
-def script(objs, banks, board, here):
+def script(objs, banks, board, here, frame_groups=()):
+    frames = []
+    for color, group in enumerate(frame_groups):
+        start = "ORIGIN(ram)" if color == 0 else "."
+        frames.append("  OVERLAY %s : NOCROSSREFS\n  {\n" % start)
+        for member, frame in enumerate(group):
+            frames.append("    .r88_frame_%d_%d { %s(%s) }\n" %
+                          (color, member, frame.obj.pattern, frame.name))
+        frames.append("  } > ram")
+    frame_text = "\n".join(frames)
     if banks is None:
-        return open(os.path.join(here, board["flat_script"])).read()
+        text = open(os.path.join(here, board["flat_script"])).read()
+        if frame_text:
+            text = text.replace("  /* @R88_FRAMES@ */\n", frame_text + "\n")
+        return text
     text = open(os.path.join(here, board["banked_script"])).read()
     out = []
     for page, gs in banks.items():
@@ -561,7 +705,10 @@ def script(objs, banks, board, here):
         raise Error("%s has no @R88_BANKS@ line" % board["banked_script"])
     # Far data goes in the pages after the last code bank
     far = board["base"] + ((max(list(banks) + [board["first"] - 1]) + 1) << board["shift"])
-    return text.replace(marker, "\n".join(out) + "\n").replace("@R88_FAR@", "0x%X" % far)
+    text = text.replace(marker, "\n".join(out) + "\n").replace("@R88_FAR@", "0x%X" % far)
+    if frame_text:
+        text = text.replace("  /* @R88_FRAMES@ */\n", frame_text + "\n")
+    return text
 
 
 def report(objs, banks, board):
@@ -576,6 +723,26 @@ def report(objs, banks, board):
             lines.append("  %6d  %4d calls  %s%s" % (u.size, u.calls_in, u.label(),
                                                      "  [%s]" % u.why if u.pin is not None else ""))
     return "\n".join(lines) + "\n"
+
+
+def profile_units(objs, defs):
+    """Names accepted by --profile, including unambiguous local functions."""
+    units = {name: value[0] for name, value in defs.items() if value[0] is not None}
+    locals_by_name, ambiguous = {}, set()
+    for obj in objs:
+        for name, _, typ, bind, shndx in obj.syms:
+            if not name or typ != STT_FUNC or bind != 0 or name in units:
+                continue
+            unit = obj.by_index.get(shndx)
+            if unit is None or name in ambiguous:
+                continue
+            if name in locals_by_name and locals_by_name[name] is not unit:
+                del locals_by_name[name]
+                ambiguous.add(name)
+            else:
+                locals_by_name[name] = unit
+    units.update(locals_by_name)
+    return units
 
 
 def main(argv=None):
@@ -629,7 +796,8 @@ def main(argv=None):
         objs, defs = load(inputs, libdirs, [args.entry] + args.undefined, defsyms)
         resolve(objs, defs)
         banks = plan(objs, defs, board, args, log)
-        text = script(objs, banks, board, os.path.dirname(os.path.realpath(__file__)))
+        text = script(objs, banks, board, os.path.dirname(os.path.realpath(__file__)),
+                      args.frame_groups)
     except (Error, OSError) as e:
         print("r88-bank: %s" % e, file=sys.stderr)
         return 1

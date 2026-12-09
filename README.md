@@ -110,6 +110,17 @@ Both drivers link it, and for the MiSTeRocket board libmisterocket, the SDK, who
 ```
 `GAME_METRICS=1` enables the optional CPU-cycles-per-update display; press M to toggle it. The cycle counter is available in mremu with `--semihost` and reads as unavailable on hardware. For a meaningful comparison, use the same emulator, seed, compiler options and gameplay/input sequence for each build.
 
+For repeatable game-workload measurements, compile the deterministic benchmark mode:
+```
+../r88-build/install/bin/r88-elf-gcc -O2 -DSTARFALL_BENCHMARK=1 -o starfall-bench-gcc.elf examples/starfall.c
+../r88-build/llvm/bin/clang --target=r88 -O2 -DSTARFALL_BENCHMARK=1 -o starfall-bench-clang.elf examples/starfall.c
+../r88-build/install/bin/r88-elf-objcopy -O binary starfall-bench-gcc.elf starfall-bench-gcc.R88
+../r88-build/install/bin/r88-elf-objcopy -O binary starfall-bench-clang.elf starfall-bench-clang.R88
+../misterocket/emu/mremu --headless --no-save --semihost --fixed-random 1 starfall-bench-gcc.R88
+../misterocket/emu/mremu --headless --no-save --semihost --fixed-random 1 starfall-bench-clang.R88
+```
+The benchmark runs 512 scripted updates by default, including game logic, sprite drawing and the HUD, and reports total cycles, cycles per update and a state checksum. Initialization, input polling and frame waiting are outside the timed loop. Set `STARFALL_BENCHMARK_FRAMES` to use another update count.
+
 ## Compiler benchmarks
 [examples/coremark_style.c](examples/coremark_style.c) and [examples/dhrystone.c](examples/dhrystone.c) provide compact integer benchmarks for comparing the compilers. Both report a checksum and CPU cycles per iteration; the counter requires mremu's `--semihost` option. These are CoreMark-style and Dhrystone-style workloads, not the official benchmark sources or certified scores.
 ```

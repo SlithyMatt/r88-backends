@@ -79,6 +79,8 @@ SECTIONS
   __heap_start = __data_end;
   __heap_end = 0xA000;
 
+  /* @R88_FRAMES@ */
+
   .bss (NOLOAD) :
   {
     __bss_start = .;
@@ -105,5 +107,5 @@ SECTIONS
   PROVIDE (__r88_board_init = __r88_board_none);
 
   .comment 0 : { *(.comment) }
-  /DISCARD/ : { *(.note.GNU-stack) }
+  /DISCARD/ : { *(.note.GNU-stack) *(.r88.callgraph) }
 }

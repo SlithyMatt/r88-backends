@@ -450,7 +450,7 @@ MiSTeRocket's emulator, **mremu** (`misterocket/emu`), runs the tests: there is 
   | `$FEF4-$FEF7` | R | Cycle counter, low byte first. Reading `$FEF4` latches the rest. |
 
   On the real core, these addresses read 0 and ignore writes, so a test build that runs there just prints nothing. mremu implements them when run with `--semihost` (misterocket `ea490ed`; without the option it matches the core). The cycle counter counts CPU cycles as the instruction docs do (two microcode steps each), not SDRAM wait clocks, and gives benchmarks their cycle counts.
-- **To add to mremu later**: call counts per function, written as `count symbol` lines for `r88-bank --profile` (M7), and a GDB stub (M8).
+- **Call-count profiles (M7)**: mremu's `--profile FILE` records physical call-target addresses and counts, preserving the active bank for code in overlapping windows. `bsp/r88-profile` resolves those addresses against the linked ELF and writes `count symbol` lines for `r88-bank --profile`. Global/weak functions and uniquely named local functions are resolved; ambiguous local names and non-function targets are ignored, with ambiguous local functions retaining the packer's static call-site estimates.
 - **Building it** needs SDL2, even for headless runs; CI installs it (`libsdl2-dev`).
 - **Full-system checks** use `mremu --headless` (screenshots, `--event` input) for programs that use video, sound or the SDK.
 - **The Rocket88 Computer and ROM layouts** run on the Verilog core's `tb_program.v` testbench under Icarus Verilog (`tests/rom`); mremu models only MiSTeRocket.
@@ -527,9 +527,11 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 | **M4** | GCC (done) | `config/r88`, LRA, named address space, `bank`, libgcc, the `r88-elf-gcc` driver | The same subset and banked program pass. Torture-test pass rate tracked in CI. |
 | **M5** | Runtime, libc and SDK (done) | r88rt, picolibc port, crt0, float/double, libmisterocket with C (its conversion is done ahead of time) | `printf` hello world and a C port of `demo/hello.asm` run on mremu and a MiSTer, from **both** compilers. |
 | **M6** | Interop and conformance (done) | GCC/Clang/assembly ABI matrix, banking stress tests, C++ (freestanding, no exceptions or RTTI to start) | Testing successful: 5,570 checks pass with 0 failures, including 2,615 torture/codegen cases for each compiler, interop, banking, C library and ABI/ELF conformance. |
-| **M7** | Optimization | Call-count profiles from mremu for `r88-bank --profile`, static frame overlay, branch and JMP relaxation, peepholes, far-access loop optimization, float routine tuning, benchmarks (CoreMark-style, Dhrystone, a C game) | Measurable size and cycle wins tracked per commit. |
+| **M7** | Optimization | Call-count profiles from mremu for `r88-bank --profile` (implemented), static frame overlay (implemented, opt-in), branch and JMP relaxation, peepholes, far-access loop optimization, float routine tuning, benchmarks (CoreMark-style, Dhrystone, a C game) | Measurable size and cycle wins tracked per commit. |
 | **M8** | Debugging (optional) | DWARF line tables (bank-aware: banked code shares VMAs, so debug info uses LMA), then a GDB stub in mremu | Source-level stepping, including in banked code. |
 | **M9** | Optional extras | LLD port, banking data as well as code, Rust via the LLVM target, the first ISA extension once one is defined | As desired. |
+
+**M7 call-count profiling.** Run the representative workload under mremu with `--profile calls.raw`, convert the physical targets using the linked ELF with `python3 bsp/r88-profile prog.elf calls.raw -o calls.txt`, then pass `--profile calls.txt` to `r88-bank`. The raw format keeps bank identity when multiple banks share the same virtual window; the converted profile uses the packer's existing `count symbol` format.
 
 **M7 benchmark baseline (2026-12-09).** These are the initial `-O2` results from the examples in `examples/`, run in mremu with `--headless --no-save --semihost --fixed-random 1`. Iteration counts are the defaults; checksums match across compilers. Record later optimization results with the same options and workload before comparing.
 
@@ -539,6 +541,51 @@ Each milestone ends with something runnable. Banking is part of the plan from M0
 | Dhrystone-style | 1,000 | 3,732,799 (3,732) | 4,481,715 (4,481) | 1,043,655,195 |
 
 These are project-specific workloads and cycle counts, not official CoreMark or Dhrystone scores. The mremu cycle counter is required; on hardware these examples report it as unavailable.
+
+**Starfall game benchmark reference (2026-12-09, after M7 optimizations 1–3).** The `STARFALL_BENCHMARK=1` mode runs 512 deterministic scripted updates, including game logic, sprite drawing and the HUD. Initialization, input polling and frame waiting are outside the timed loop. Results use `-O2` and mremu with `--headless --no-save --semihost --fixed-random 1`; repeated runs produced the same checksum and cycles:
+
+| Workload | Updates | GCC cycles (per update) | Clang cycles (per update) | Checksum |
+|---|---:|---:|---:|---:|
+| Starfall game | 512 | 23,459,417 (45,819) | 28,226,645 (55,130) | 848,188,457 |
+
+**M7 optimization 1: byte-sized `__mulhi3`.** When both 16-bit operands fit in one byte, the runtime now uses a byte-wide multiplier loop. The arithmetic codegen tests pass with both compilers, including an added `0xFF * 0xFF` boundary case. Benchmarks use the same `-O2` builds, iteration counts and mremu options as the baseline:
+
+| Workload | Iterations | GCC cycles (baseline → optimized; change) | Clang cycles (baseline → optimized; change) | Checksum |
+|---|---:|---:|---:|---:|
+| CoreMark-style | 10 | 1,368,153 (136,815) → 1,314,855 (131,485); **−3.9%** | 1,275,490 (127,549) → 1,208,072 (120,807); **−5.3%** | 84,720,220 |
+| Dhrystone-style | 1,000 | 3,732,799 (3,732) → 3,732,799 (3,732); **0%** | 4,481,715 (4,481) → 4,439,799 (4,439); **−0.9%** | 1,043,655,195 |
+
+The `.text.__mulhi3` section grows from 109 to 189 bytes (+80); the 32- and 64-bit multiply helper sections are unchanged. The optimization improves CoreMark-style performance for both compilers, with no measured regression in Dhrystone-style performance.
+
+**M7 optimization 2: byte-sized divisor in 16-bit division.** The 16-bit divide/remainder helper now uses a narrower compare-and-subtract path when the divisor fits in one byte. Its remainder retains the ninth bit during shifting; the arithmetic tests include `0x7F1 / 0xFF` to exercise that case. Both compilers pass the arithmetic codegen tests. Benchmarks use the same `-O2` builds and mremu options; the comparison is against optimization 1:
+
+| Workload | Iterations | GCC cycles (before → after; change) | Clang cycles (before → after; change) | Checksum |
+|---|---:|---:|---:|---:|
+| CoreMark-style | 10 | 1,314,855 (131,485) → 1,314,855 (131,485); **0%** | 1,208,072 (120,807) → 1,208,410 (120,841); **+0.03%** | 84,720,220 |
+| Dhrystone-style | 1,000 | 3,732,799 (3,732) → 3,622,841 (3,622); **−2.9%** | 4,439,799 (4,439) → 4,329,841 (4,329); **−2.5%** | 1,043,655,195 |
+
+The `.text.__divmodhi` section grows from 278 to 351 bytes (+73). Dhrystone-style performance improves with both compilers; CoreMark-style is unchanged with GCC and has a 338-cycle (0.03%) increase with Clang.
+
+**M7 optimization 3: 4-bit operands in `__mulhi3`.** When both byte-sized operands are below 16, multiplication now uses an 8-bit result loop; their maximum product is 225. The arithmetic tests include `0xF * 0xF`, and both compilers pass. Benchmarks use the same options; the comparison is against optimization 2:
+
+| Workload | Iterations | GCC cycles (before → after; change) | Clang cycles (before → after; change) | Checksum |
+|---|---:|---:|---:|---:|
+| CoreMark-style | 10 | 1,314,855 (131,485) → 1,287,095 (128,709); **−2.1%** | 1,208,410 (120,841) → 1,184,130 (118,413); **−2.0%** | 84,720,220 |
+| Dhrystone-style | 1,000 | 3,622,841 (3,622) → 3,622,841 (3,622); **0%** | 4,329,841 (4,329) → 4,337,833 (4,337); **+0.2%** | 1,043,655,195 |
+
+The `.text.__mulhi3` section grows from 189 to 243 bytes (+54). CoreMark-style improves with both compilers; Dhrystone-style is unchanged with GCC and regresses slightly with Clang.
+
+**M7 optimization 4: static frame overlays (opt-in).** GCC uses `-mstatic-frames`; Clang uses `-mllvm -r88-static-frames`. Both emit per-function frame and call-graph metadata, and `r88-bank` overlays frames that are not simultaneously live. It rejects recursive static-frame paths, reachable indirect calls, and interrupt-reachable static frames. GCC retains dynamic frames for functions with incoming stack arguments, variadic arguments, `alloca`, or an interrupt attribute; Clang retains them for variable-sized frames. Benchmarks use `-O2` and compare against optimization 3 with the same mremu options:
+
+The 12-argument call in `tests/codegen/c/static_frame_args.c` exercises GCC's dynamic fallback and Clang's incoming-stack handling; both variants run under mremu.
+
+| Workload | Iterations | GCC cycles (before → static; change) | Clang cycles (before → static; change) | Checksum |
+|---|---:|---:|---:|---:|
+| CoreMark-style | 10 | 1,287,095 (128,709) → 1,285,453 (128,545); **−0.13%** | 1,184,130 (118,413) → 1,109,226 (110,922); **−6.33%** | 84,720,220 |
+| Dhrystone-style | 1,000 | 3,622,841 (3,622) → 3,677,237 (3,677); **+1.50%** | 4,337,833 (4,337) → 4,308,762 (4,308); **−0.67%** | 1,043,655,195 |
+| Starfall game | 512 | 23,459,417 (45,819) → 23,562,489 (46,020); **+0.44%** | 28,226,645 (55,130) → 27,755,060 (54,209); **−1.67%** | 848,188,457 |
+
+Checksums match in every run. Total `.text` bytes (dynamic → static) were GCC 13,495 → 13,443 for CoreMark-style, 12,239 → 12,115 for Dhrystone-style, and 22,771 → 23,063 for Starfall; Clang 17,710 → 17,645, 14,214 → 14,190, and 33,244 → 33,180, respectively. GCC's static overlays reserve 46, 30, and 299 bytes of RAM for these workloads; Clang emitted no non-empty frame sections for them. The results are mixed for GCC and positive for Clang, so static frames remain opt-in.
 
 **M2 progress.** Done: the `r88` branch of binutils 2.47 with bfd (`elf32-r88`, all ELF.md relocations including PAGE), opcodes (table generated from `isa/opcodes.tsv`, disassembler), gas, ld (a default emulation), readelf and objcopy; `bsp/misterocket/misterocket.ld` (flat); `tests/encoding` (every instruction in every form: gas and r88asm give the same bytes, and objdump's output assembles back to them); and `tests/link` (all of libmisterocket assembles with gas, and a program linked against `libmisterocket.a` runs on mremu with `--semihost`). Also done: bank stubs and the bank-crossing checks in ld, tested by a program with two code banks that runs on mremu while an NMI calls banked code through the stubs (`tests/link/banked.s`). Also done: the bank packer, `bsp/r88-bank`, with the banked MiSTeRocket template; `tests/bank` packs a generated 90 KB program, part of it from an archive, into the main bank and ten code banks, and runs it on mremu. Also done: `bsp/rom/rom.ld` and `bsp/r88computer/r88computer.ld`, tested by `tests/rom`, which runs a program linked with each on the ROCKET88 Verilog core (`tb_program.v`, under Icarus Verilog). Last, ELF and the ABI are frozen as v0 ([ELF.md](ELF.md), [ABI.md](ABI.md)): objects carry the ABI version in `e_flags`, ld enforces the field ranges and flag rules ELF.md gives, and `tests/elf` checks every relocation's number, value and range against it. That completes M2. The port is on the `r88` branch of [SlithyMatt/binutils-gdb](https://github.com/SlithyMatt/binutils-gdb), a fork of the gnutools/binutils-gdb mirror.
 

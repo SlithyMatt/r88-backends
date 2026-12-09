@@ -3,6 +3,7 @@
  * Controls: arrows or WASD to move, Space or controller A/B to fire.
  * With GAME_METRICS=1, press M to show or hide measured CPU cycles per
  * game update. The cycle counter is provided by mremu with --semihost.
+ * Define STARFALL_BENCHMARK=1 for a deterministic headless benchmark run.
  *
  * Build with either:
  *   r88-elf-gcc -O2 -DGAME_METRICS=1 -o starfall.elf examples/starfall.c
@@ -20,6 +21,22 @@ extern void spr_set_from_c(uint8_t unused, uint16_t sprite, uint16_t x,
 
 #ifndef GAME_METRICS
 #define GAME_METRICS 0
+#endif
+
+#ifndef STARFALL_BENCHMARK
+#define STARFALL_BENCHMARK 0
+#endif
+
+#if STARFALL_BENCHMARK
+#include "benchmark.h"
+
+#ifndef STARFALL_BENCHMARK_FRAMES
+#define STARFALL_BENCHMARK_FRAMES 512
+#endif
+
+#if STARFALL_BENCHMARK_FRAMES < 1 || STARFALL_BENCHMARK_FRAMES > 65535
+#error "STARFALL_BENCHMARK_FRAMES must be between 1 and 65535"
+#endif
 #endif
 
 #define PLAYER_SPRITE 0
@@ -390,6 +407,7 @@ static void draw_hud(void)
 	text_print("ARROWS/WASD MOVE   SPACE/A FIRE");
 }
 
+#if !STARFALL_BENCHMARK
 static void draw_title(void)
 {
 	text_at(12, 10);
@@ -414,6 +432,91 @@ static void draw_game_over(void)
 	text_at(8, 18);
 	text_print("PRESS START TO RETRY");
 }
+#endif
+
+#if STARFALL_BENCHMARK
+static uint8_t benchmark_buttons(uint16_t iteration)
+{
+	uint8_t buttons = JOY_A;
+
+	switch ((iteration >> 5) & 3) {
+	case 0:
+		buttons |= JOY_RIGHT;
+		break;
+	case 1:
+		buttons |= JOY_DOWN;
+		break;
+	case 2:
+		buttons |= JOY_LEFT;
+		break;
+	default:
+		buttons |= JOY_UP;
+		break;
+	}
+	return buttons;
+}
+
+static uint32_t benchmark_mix(uint32_t checksum, uint16_t value)
+{
+	return ((checksum << 5) | (checksum >> 27)) ^ value;
+}
+
+static uint32_t benchmark_checksum(void)
+{
+	uint32_t checksum = 0x53544152UL;
+	uint8_t i;
+
+	checksum = benchmark_mix(checksum, score);
+	checksum = benchmark_mix(checksum, kills);
+	checksum = benchmark_mix(checksum, frame_number);
+	checksum = benchmark_mix(checksum, (uint16_t)player_x);
+	checksum = benchmark_mix(checksum, (uint16_t)player_y);
+	checksum = benchmark_mix(checksum, lives);
+	checksum = benchmark_mix(checksum, spawn_countdown);
+	checksum = benchmark_mix(checksum, shot_cooldown);
+	checksum = benchmark_mix(checksum, invulnerable);
+	checksum = benchmark_mix(checksum, game_state);
+	for (i = 0; i < ENEMY_COUNT; i++) {
+		checksum = benchmark_mix(checksum, (uint16_t)enemies[i].x);
+		checksum = benchmark_mix(checksum, (uint16_t)enemies[i].y);
+		checksum = benchmark_mix(checksum, (uint8_t)enemies[i].dy);
+		checksum = benchmark_mix(checksum, enemies[i].active);
+	}
+	for (i = 0; i < SHOT_COUNT; i++) {
+		checksum = benchmark_mix(checksum, (uint16_t)shots[i].x);
+		checksum = benchmark_mix(checksum, (uint16_t)shots[i].y);
+		checksum = benchmark_mix(checksum, shots[i].active);
+	}
+	for (i = 0; i < STAR_COUNT; i++) {
+		checksum = benchmark_mix(checksum, (uint16_t)stars[i].x);
+		checksum = benchmark_mix(checksum, (uint16_t)stars[i].y);
+	}
+	return checksum;
+}
+
+static int run_benchmark(void)
+{
+	uint16_t iteration;
+	uint32_t start, end;
+
+	initialize_game();
+	start_game();
+	start = benchmark_read_cycles();
+	for (iteration = 0; iteration < STARFALL_BENCHMARK_FRAMES;
+	     iteration++) {
+		frame_number++;
+		move_stars();
+		update_playing(benchmark_buttons(iteration), 0);
+		draw_scene();
+		draw_hud();
+	}
+	end = benchmark_read_cycles();
+	benchmark_report("Starfall game benchmark",
+			 (uint16_t)STARFALL_BENCHMARK_FRAMES,
+			 start, end, benchmark_checksum());
+	return 0;
+}
+#endif
 
 #if GAME_METRICS
 static void clear_metrics_line(void)
@@ -436,6 +539,9 @@ static void draw_metrics(uint16_t cycles_per_update)
 
 int main(void)
 {
+#if STARFALL_BENCHMARK
+	return run_benchmark();
+#else
 	uint8_t key;
 	uint8_t buttons;
 
@@ -512,4 +618,5 @@ int main(void)
 		}
 #endif
 	}
+#endif
 }

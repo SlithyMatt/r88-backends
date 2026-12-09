@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Convert mremu physical call-target counts to r88-bank's symbol format."""
+
+import argparse
+import collections
+import re
+import struct
+import sys
+
+EM_R88 = 0x5288
+SHT_SYMTAB = 2
+STT_FUNC = 2
+STB_GLOBAL, STB_WEAK = 1, 2
+BANK_SECTION = re.compile(r"\.bank(\d+)$")
+
+
+class ProfileError(Exception):
+    pass
+
+
+def cstring(data, offset):
+    if offset >= len(data):
+        raise ProfileError("string-table offset is out of range")
+    end = data.find(b"\0", offset)
+    if end < 0:
+        raise ProfileError("unterminated string in ELF")
+    return data[offset:end].decode("latin-1")
+
+
+def load_symbols(path):
+    with open(path, "rb") as elf:
+        data = elf.read()
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[4:6] != b"\x01\x01":
+        raise ProfileError("%s is not a 32-bit little-endian ELF file" % path)
+    machine, = struct.unpack_from("<H", data, 18)
+    if machine != EM_R88:
+        raise ProfileError("%s is not a Rocket88 ELF file" % path)
+    shoff, = struct.unpack_from("<I", data, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
+    if shentsize < 40 or shstrndx >= shnum or shoff + shentsize * shnum > len(data):
+        raise ProfileError("%s has invalid ELF section headers" % path)
+    sections = [
+        struct.unpack_from("<10I", data, shoff + i * shentsize)
+        for i in range(shnum)
+    ]
+
+    def table(index):
+        _, _, _, _, offset, size, _, _, _, _ = sections[index]
+        if offset + size > len(data):
+            raise ProfileError("%s has an out-of-range section" % path)
+        return data[offset:offset + size]
+
+    section_names = table(shstrndx)
+    names = [cstring(section_names, section[0]) for section in sections]
+    symbols = []
+    for section in sections:
+        _, typ, _, _, offset, size, link, _, _, entsize = section
+        if typ != SHT_SYMTAB:
+            continue
+        if offset + size > len(data) or link >= shnum or entsize < 16 or size % entsize:
+            raise ProfileError("%s has an invalid symbol table" % path)
+        strings = table(link)
+        for position in range(offset, offset + size, entsize):
+            name_offset, value, _, info, _, shndx = struct.unpack_from(
+                "<IIIBBH", data, position
+            )
+            symbol_name = cstring(strings, name_offset) if name_offset else ""
+            if not symbol_name or info & 0x0F != STT_FUNC or shndx == 0 or shndx >= shnum:
+                continue
+            binding = info >> 4
+            section_name = names[shndx]
+            bank = BANK_SECTION.fullmatch(section_name)
+            if bank:
+                if value < 0xA000 or value >= 0xC000:
+                    continue
+                address = int(bank.group(1)) * 0x2000 + value - 0xA000
+            else:
+                address = value
+            symbols.append((address, symbol_name, binding))
+    if not symbols:
+        raise ProfileError("%s has no defined function symbols" % path)
+    return symbols
+
+
+def read_counts(path):
+    counts = collections.Counter()
+    with open(path, encoding="ascii") as profile:
+        for number, line in enumerate(profile, 1):
+            fields = line.split()
+            if not fields or fields[0].startswith("#"):
+                continue
+            if len(fields) != 2:
+                raise ProfileError("%s:%d: expected address and count" % (path, number))
+            try:
+                address, count = int(fields[0], 0), int(fields[1], 0)
+            except ValueError:
+                raise ProfileError("%s:%d: invalid address or count" % (path, number))
+            if address < 0 or count < 0:
+                raise ProfileError("%s:%d: address and count must be non-negative" %
+                                   (path, number))
+            counts[address] += count
+    return counts
+
+
+def convert(symbols, raw_counts):
+    by_address = collections.defaultdict(list)
+    local_names = collections.Counter()
+    global_names = set()
+    for address, name, binding in symbols:
+        by_address[address].append((name, binding))
+        if binding == 0:
+            local_names[name] += 1
+        elif binding in (STB_GLOBAL, STB_WEAK):
+            global_names.add(name)
+
+    unique_locals = {
+        name for name, count in local_names.items()
+        if count == 1 and name not in global_names
+    }
+    known_names = global_names | unique_locals
+    by_name = collections.Counter({name: 0 for name in known_names})
+    unmatched = 0
+    for address, count in raw_counts.items():
+        candidates = by_address.get(address, ())
+        global_candidates = sorted({name for name, binding in candidates
+                                    if binding in (STB_GLOBAL, STB_WEAK)})
+        if global_candidates:
+            by_name[global_candidates[0]] += count
+            continue
+        local = sorted({name for name, binding in candidates
+                        if binding == 0 and name in unique_locals})
+        if local:
+            by_name[local[0]] += count
+        else:
+            unmatched += count
+    return by_name, unmatched
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("elf", help="linked Rocket88 ELF used to produce the profile")
+    parser.add_argument("profile", help="raw profile written by mremu --profile")
+    parser.add_argument("-o", "--output", help="write the symbol profile here (default: stdout)")
+    args = parser.parse_args(argv)
+    try:
+        symbols = load_symbols(args.elf)
+        raw_counts = read_counts(args.profile)
+        counts, unmatched = convert(symbols, raw_counts)
+        output = open(args.output, "w", encoding="ascii") if args.output else sys.stdout
+        try:
+            for name, count in sorted(counts.items()):
+                print(count, name, file=output)
+        finally:
+            if output is not sys.stdout:
+                output.close()
+        if unmatched:
+            print("r88-profile: ignored %d calls without a matching function symbol" %
+                  unmatched, file=sys.stderr)
+        return 0
+    except (OSError, ProfileError, struct.error) as error:
+        print("r88-profile: %s" % error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

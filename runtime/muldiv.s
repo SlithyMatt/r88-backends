@@ -221,6 +221,56 @@
 	jsr __r88_save_hi
 	.endif
 	args \a, \b, \n
+	.if \n == 2
+	; Byte-sized operands avoid 16-bit multiplier work on each iteration.
+	lda \a\()1
+	ora \b\()1
+	jpnz .Lmul_full\@
+	lda \a\()0
+	sub \b\()0
+	jpnc 1f
+	lda \a\()0
+	ldb \b\()0
+	sta \b\()0
+	stb \a\()0
+1:	lda \a\()0
+	sub #16
+	jpnc .Lmul_byte_loop\@
+	lda \b\()0
+	sub #16
+	jpnc .Lmul_byte_loop\@
+	zero \r, \n
+.Lmul_nibble_loop\@:
+	lsr \b\()0
+	jpnc .Lmul_nibble_shift\@
+	lda \r\()0
+	add \a\()0
+	sta \r\()0
+.Lmul_nibble_shift\@:
+	asl \a\()0
+	lda \b\()0
+	jmpz .Lmul_nibble_done\@
+	jmp .Lmul_nibble_loop\@
+.Lmul_nibble_done\@:
+	return \r, \n
+.Lmul_byte_loop\@:
+	zero \r, \n
+2:	lsr \b\()0
+	jpnc 3f
+	lda \r\()0
+	add \a\()0
+	sta \r\()0
+	lda \r\()1
+	adc \a\()1
+	sta \r\()1
+3:	asl \a\()0
+	rol \a\()1
+	lda \b\()0
+	jmpz 4f
+	jmp 2b
+4:	return \r, \n
+.Lmul_full\@:
+	.endif
 	; the smaller one the multiplier, B
 	below \a, \b, \n
 	jpnc 1f
@@ -333,7 +383,7 @@ __mod\name:
 	; Leading zero bytes of the dividend: zero bytes of the quotient
 .Lbytes\@:
 	lda \n - 1 + \q\()0
-	jpnz .Lbit\@
+	jpnz .Ldispatch\@
 	.irp k, 7, 6, 5, 4, 3, 2, 1
 	.if \k < \n
 	lda \q\()\k - 1
@@ -347,6 +397,13 @@ __mod\name:
 	ldc a
 	jpnz .Lbytes\@
 	jmp .Lresult\@		; the dividend is 0
+.Ldispatch\@:
+.if \n == 2
+	; A byte divisor needs only a 9-bit transient remainder.
+	lda \d\()1
+	jpnz .Lbit\@
+	jmp .Lbitbyte\@
+.endif
 	; Then a bit at a time: R:Q <<= 1, and if R >= D, R -= D and the
 	; quotient's bit is 1. R never shifts past N bytes: it is below D,
 	; and while D is 2^(8N-1) or more, nothing has been taken from it, so
@@ -364,6 +421,33 @@ __mod\name:
 	dec c
 	jmpz .Lresult\@
 	jmp .Lbit\@
+.if \n == 2
+.Lbitbyte\@:
+	shl \q, \n
+	rotl \r, \n
+	lda \r\()1
+	jpnz .Lsubtractbyte\@
+	lda \r\()0
+	sub \d\()0
+	jmpc .Lnextbyte\@
+	sta \r\()0
+	jmp .Lsetbitbyte\@
+.Lsubtractbyte\@:
+	lda \r\()0
+	sub \d\()0
+	sta \r\()0
+	lda \r\()1
+	sbc \d\()1
+	sta \r\()1
+.Lsetbitbyte\@:
+	lda \q\()0
+	ora #1
+	sta \q\()0
+.Lnextbyte\@:
+	dec c
+	jmpz .Lresult\@
+	jmp .Lbitbyte\@
+.endif
 
 .Lresult\@:
 	lda \sel

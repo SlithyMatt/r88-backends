@@ -56,6 +56,13 @@ def table(rnd, bits):
             continue  # overflows: undefined
         q, r = tdiv(sa, sb)
         rows.append((a, b, (a * b) & m, a // b, a % b, q & m, r & m))
+    if bits == 16:
+        edge_cases = [(0xFF, 0xFF), (0xF, 0xF), (0x7F1, 0xFF)]
+        edge_rows = []
+        for a, b in edge_cases:
+            q, r = tdiv(a, b)
+            edge_rows.append((a, b, (a * b) & m, a // b, a % b, q, r))
+        rows = edge_rows + rows
     return rows
 
 
