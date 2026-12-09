@@ -32,7 +32,7 @@ Relocation sections are **`SHT_RELA`**. In the table, S is the symbol's value (i
 | 3 | `R_R88_CALL16` | word | S′ + A | as `R_R88_16` | `jsr`, `jmp` and their conditional forms |
 | 4 | `R_R88_LO8` | byte | (S′ + A) & `$FF` | none | `#lo(sym)`, `.byte lo(sym)` |
 | 5 | `R_R88_HI8` | byte | ((S′ + A) >> 8) & `$FF` | none | `#hi(sym)`, `.byte hi(sym)` |
-| 6 | `R_R88_PCREL8` | byte | S + A − P | −128…127 | relative branches and calls (`jmpr`, `jpnz`, `jsrr`, …) |
+| 6 | `R_R88_PCREL8` | byte | S + A − P | −128…127 | relative branches and calls that remain short |
 | 7 | `R_R88_32` | 32-bit | S + A | none | `.4byte sym`, DWARF, far pointers |
 | 8 | `R_R88_PAGE16` | word | PAGE(S + A) | fits in 16 bits | `.2byte page(sym)` |
 | 9 | `R_R88_PAGE_LO8` | byte | PAGE(S + A) & `$FF` | none | `#lo(page(sym))` |
@@ -40,7 +40,7 @@ Relocation sections are **`SHT_RELA`**. In the table, S is the symbol's value (i
 
 Words and 32-bit fields are little-endian. Fields need no alignment.
 
-**PC-relative operands.** Every relative instruction is 2 bytes with its offset last, and the offset is relative to the next instruction, which is at P + 1. The assembler therefore writes **A = target offset − 1**: a `jmpr label` relocation has the label's symbol and A = −1. A branch to a label in another bank is an error in ld (DESIGN.md 7.2).
+**PC-relative operands.** Every relative instruction is 2 bytes with its offset last, and the offset is relative to the next instruction, which is at P + 1. The assembler therefore writes **A = target offset − 1**: a `jpnz label` relocation has the label's symbol and A = −1. GAS relaxes unresolved or out-of-range unconditional `jmpr` and `jsrr` instructions to absolute `jmp` and `jsr` forms with `R_R88_CALL16`; conditional relative forms such as `jpnz` remain short and are range-checked by ld. A relative branch to a label in another bank is an error in ld (DESIGN.md 7.2).
 
 **`R_R88_CALL16` and `R_R88_16`** compute the same value. They are separate so that ld knows which references are calls: a call from inside the callee's bank needs no stub, but a pointer to a banked function always gets the stub's address.
 

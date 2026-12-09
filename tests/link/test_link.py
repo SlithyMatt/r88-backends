@@ -104,13 +104,13 @@ def link_and_run(t, emu, work, name, script, objs, frames):
 
 # References into banks that ld must refuse, and the message each gets
 BANK_ERRORS = [
-    ("a relative call from one bank into another",
-     "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\tjsrr f9\n\trts\n"
+    ("a relative branch from one bank into another",
+     "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\tjpnz f9\n\trts\n"
      "\t.section .text.bank9.f,\"ax\"\n\t.type f9, @function\nf9:\trts\n",
      "f9 is in the code bank .bank9, so it can only be reached by a relative branch from that bank"),
     ("a relative branch from a bank out of it",
      "\t.section .text.main,\"ax\"\nmain:\trts\n"
-     "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\tjmpr main\n",
+     "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\tjpnz main\n",
      "a relative branch in the code bank .bank8 can't reach .text.main+0, outside it"),
     ("data in a bank, addressed from outside it",
      "\t.section .text.main,\"ax\"\nmain:\tlda table8\n\trts\n"

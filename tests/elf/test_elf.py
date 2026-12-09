@@ -62,7 +62,7 @@ FIELDS = [
     ("\tlda #hi(t)", "R_R88_HI8", "1412"),
     ("\t.byte lo(far)", "R_R88_LO8", "00"),
     ("\t.byte hi(far)", "R_R88_HI8", "40"),
-    ("\tjmpr there", "R_R88_PCREL8", None),             # worked out below
+    ("\tjpnz there", "R_R88_PCREL8", None),             # worked out below
     ("\t.4byte far", "R_R88_32", "00400100"),
     ("\t.2byte page(far)", "R_R88_PAGE16", "0a00"),
     ("\tlda #lo(page(far))", "R_R88_PAGE_LO8", "140a"),
@@ -80,7 +80,7 @@ OVERFLOW = [
     ("\t.byte low8", "--defsym", "low8=-129"),
     ("\t.2byte big16", "--defsym", "big16=0x10000"),
     ("\tjsr big16", "--defsym", "big16=0x10000"),
-    ("\tjmpr away", "--defsym", "away=0x200"),
+    ("\tjpnz away", "--defsym", "away=0x200"),
 ]
 
 
@@ -160,8 +160,8 @@ def main():
                 continue
             at, size = starts[sec]
             field = image[at:at + size].hex()
-            if want is None:        # jmpr there: there - (P + 1), P its offset byte
-                want = "44%02x" % ((addr["there"] - (at + 2)) & 0xFF)
+            if want is None:        # jpnz there: there - (P + 1), P its offset byte
+                want = "54%02x" % ((addr["there"] - (at + 2)) & 0xFF)
             check(field == want, "%r: ld writes %s (got %s)" % (line.strip(), want, field))
 
     # Range checks
