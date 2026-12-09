@@ -11,7 +11,7 @@ generated from opcodes.tsv, so a new instruction is added here once.
 Columns:
   opcode    two hex digits
   mnemonic  lower case, as the assemblers spell it
-  operand   -, a, b, c, bc, dd, ee, (bc), (dd), (sp), #imm8, abs16 or rel8
+  operand   -, a, b, c, p, bc, dd, ee, (bc), (dd), (sp), #imm8, abs16 or rel8
   bytes     1, 2 or 3
   cycles    as the docs give them; "taken/not taken" for conditional
             jumps and calls through (bc), absolute or relative
@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "opcodes.tsv")
 
-OPERANDS = {"": "-", "A": "a", "B": "b", "C": "c", "BC": "bc", "DD": "dd", "EE": "ee",
+OPERANDS = {"": "-", "A": "a", "P": "p", "B": "b", "C": "c", "BC": "bc", "DD": "dd", "EE": "ee",
             "(BC)": "(bc)", "(DD)": "(dd)", "#N": "#imm8", "NN": "abs16", "label": "rel8"}
 SIZE = {"#imm8": 2, "rel8": 2, "abs16": 3}
 # The undocumented NOPs: note a takes no operand, b one byte, c two

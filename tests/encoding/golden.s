@@ -282,9 +282,14 @@ f7c:
 	sbc fwd+2
 	sbc (bc)
 	dec a
+	lda p
 	lsr a
 	lsr b
 	lsr c
+ba4:
+	jpvs ba4
+	jpvs fa4
+fa4:
 	lsr $1234
 	lsr 0xFFFF
 	lsr back
@@ -295,6 +300,10 @@ f7c:
 	ror a
 	ror b
 	ror c
+bac:
+	jpvc bac
+	jpvc fac
+fac:
 	ror $1234
 	ror 0xFFFF
 	ror back

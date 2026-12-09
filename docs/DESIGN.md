@@ -44,6 +44,7 @@ This repository is the home for C/C++ toolchain support for the [ROCKET88](https
 | 2026-12-07 | **`__far` access and Clang's `clz` are hand-written too**, the last of libr88rt's C: `runtime/far.s` maps the page once for a 16- or 32-bit value and steps to the next page only if the value straddles the window's end (2-6 times as fast as `far.c`; still putting slot 6's page back, which `tests/codegen/c/far.c` now checks), and `runtime/clang/clz.s` finds the first nonzero byte from the top (`tests/codegen/c/clz.c`). |
 | 2026-12-07 | **Clang's 32- and 64-bit shifts** by a variable count, or by a constant that isn't whole bytes, call `__ashlsi3` and the like, which are **hand-written** (`runtime/clang/shift.s`); by whole bytes they are inline. |
 | 2026-12-08 | **CI and releases.** The forks and the MiSTeRocket and ROCKET88 repositories are pinned by commit in `scripts/forks.txt` rather than as submodules (`scripts/get-forks.sh` clones them shallow beside this repository, as the build scripts expect). Every push builds binutils and runs everything but the compilers' tests; a tag `v*` builds the GCC and Clang toolchains for Linux x64, macOS arm64 and Windows x64 and the SDK package, tests them and publishes them as a GitHub Release. Each toolchain is one relocatable directory: GCC is configured without absolute paths to its tools (`R88_RELOCATABLE`) and with GMP, MPFR and MPC built in (MSYS2's DLLs, copied beside the programs, on Windows). The SDK for C has a hand-written API reference, `sdk-glue/API.md`, printed to PDF for the release. |
+| 2026-12-09 | **The ISA baseline is ROCKET88 v1.0 beta 2**, which adds the overflow flag V (bit 1 of P: set by ADD, ADC, SUB, SBC, the compares, 8-bit INC/DEC and NEG), `LDA P` (`$A0`) and the relative branches `JPVS` and `JPVC` (`$A4`, `$AC`). They are part of the base ISA, not an extension: there is no option for older cores, and objects aren't marked in `e_flags`; beta 1 cores aren't supported. Both compilers compare signed values with a plain subtraction and turn S xor V into S (`jpvc` over `xor #$80`), where they used to flip both operands' sign bits; GCC tests the sign alone against 0 and -1. `p` is a register name, so the compilers quote a symbol named `p`, as they do `a` and `bc`. |
 | 2026-12-06 | **Rocket88 Computer programs run from its boot RAM** (`$F000-$FFFF`, loaded with the FPGA), its only way to run a program today. SDRAM programs, and banked code there (section 7.4), wait until something can load them (section 2.2). |
 
 ## Contents
@@ -77,7 +78,7 @@ The facts below come from the `rocket88` README and `doc/*.md`. They drive most 
 | BC | 16 | The only general pointer register. Indirect `(BC)` costs the same as a register operand (2 cycles). |
 | DD, EE | 16 | Shadow pairs. Only EXD/EXE (swap with BC), INC/DEC, and for DD, `LDA (DD)`/`STA (DD)`. |
 | SP | 16 | Full 64 KB hardware stack, growing down. The only way to read it is `LBCS` (BC := SP), and `LDS` writes it. |
-| P | 8 | Flags S, Z, C, I, D, K. **No overflow (V) flag.** |
+| P | 8 | Flags S, Z, C, I, D, K, V (bit 1, from v1.0 beta 2). `LDA P` copies P to A. |
 
 **Addressing**: zero (the operand is the constant 0, encoded in the opcode), register, immediate, absolute (16-bit), `(BC)` indirect, `(DD)` for A only, and push/pull. There is **no indexed addressing and no SP-relative addressing**. There is **no zero page**: an absolute access costs 4 cycles wherever it is.
 
@@ -85,7 +86,7 @@ The facts below come from the `rocket88` README and `doc/*.md`. They drive most 
 
 **Flags quirks the backend must model exactly**
 - SUB/SBC set C on a **borrow**. CPA/CPB/CPC set C on **no borrow** (A ≥ operand). These are opposite senses.
-- With no V flag, signed `<`/`>` cannot be read from flags after one compare (S is only bit 7 of the difference). Signed comparisons need bias-by-`$80` or a sequence that works out overflow.
+- Signed `<` is S xor V after a subtraction or compare (S alone is only bit 7 of the difference). Only relative branches test V (`JPVS`, `JPVC`), so the compilers flip S where V is set and branch on S.
 - Loads (LDA/LDB/LDC, PLx) set S and Z. Stores and pushes don't touch flags. EXD/EXE set Z from the new BC.
 - When D is set, ADD/ADC/SUB/SBC do BCD arithmetic. Compiled code assumes **D = 0**, and the ABI requires it at every call boundary.
 
@@ -257,7 +258,7 @@ There is no dedicated frame-pointer register. When one is needed (VLAs, `alloca`
 - **Interrupts and banking**: a handler may run while a bank window shows any page. Handlers that map a window or call banked code must save and restore that slot's page, as the SDK does (section 7.2).
 
 ### 6.6 ISA versions and extensions
-- The baseline is `-mcpu=rocket88` (ISA v1, today's opcode table). Future instructions will use opcodes that are NOPs now, and each one becomes a **feature** (`-mr88-<ext>` in GCC, `+<ext>` in LLVM `-mattr`), recorded in `e_flags` (section 4).
+- The baseline is `-mcpu=rocket88`: ROCKET88 v1.0 beta 2's opcode table, with the overflow flag and its instructions (beta 1 cores aren't supported). Future instructions will use opcodes that are NOPs now, and each one becomes a **feature** (`-mr88-<ext>` in GCC, `+<ext>` in LLVM `-mattr`), recorded in `e_flags` (section 4).
 - So that old binaries keep working on extended CPUs, **the compilers and runtime emit only `$00` as NOP**, never the alternate NOP opcodes. The disassemblers show alternate NOPs as `.byte $xx  ; nop` so any that appear stand out.
 - Opcode tables in both backends are generated from one shared description in this repo (`isa/opcodes.tsv`, made from the `rocket88` docs), so a new instruction is added in one place.
 
@@ -335,7 +336,7 @@ Same model, with **banked code and far data both in v1**:
 ### 8.1 Lowering principles
 - **Legal type is i8 only.** i16, i32 and i64 are split into bytes. Pointers are i16 but can only be *used* through BC (or DD for A loads and stores), so pointer values are materialized into BC late, just before use.
 - **Two register classes are central**: `Acc` = {A}, which every ALU result must pass through, and `Ptr` = {BC} (plus DD for some uses). B and C are 8-bit registers that overlap Ptr, which constrains allocation: a pointer in BC means B and C are not free.
-- **Flags are a real register (P)**. With no V flag, signed compares become sequences (XOR both sides with `$80` and compare unsigned, or a subtract plus a sign fix-up). The backend tracks the inverted carry senses of SUB and CP*. Because `char` is unsigned, most byte compares are cheap unsigned ones.
+- **Flags are a real register (P)**. A signed compare is a subtraction, then `jpvc` over `xor #$80`, which leaves the answer in S (before beta 2 added V, both sides were XORed with `$80` and compared unsigned). The backend tracks the inverted carry senses of SUB and CP*. Because `char` is unsigned, most byte compares are cheap unsigned ones.
 - **Branches**: choose the condition polarity that has a relative form (NZ, P, NC). Otherwise emit the absolute form, or invert it and skip over a `JMP`. Branch relaxation runs after layout.
 - **Multiply, divide, modulo, variable shifts, and 16/32-bit compares beyond simple cases** become runtime library calls (section 11) with libgcc-compatible names (`__mulhi3`, `__udivhi3`, …). Constant shifts are unrolled.
 - **Peepholes**: `lda #0` → `ldaz` (the assembler already does this), flags reused from loads (loads set S/Z), the `INC (BC)` read-modify-write, conditional JSR, and `JPNZ` loops on `DEC B`.
@@ -574,7 +575,7 @@ That completes M3b's exit criteria.
 **Risks**
 - **Register pressure** (one accumulator, one pointer). Both register allocators will struggle. Pseudo-registers and late splitting are the mitigation, and GCC's LRA is the highest-risk piece of the plan.
 - **Code size and speed of SP-relative frames** until static frames land (M7). Early compiled code will be slow and big.
-- **Signed comparison without V** makes signed loops and compares relatively expensive. Unsigned `char` helps.
+- **Signed comparisons** cost a few bytes more than unsigned ones (the V fix-up), and comparisons with constants aren't folded into Clang's compare instructions yet. Unsigned `char` helps.
 - **Bank stub cost**: a cross-bank call adds 188 cycles to a plain `JSR`/`RTS`, the price of keeping every register and flag and being reentrant. The packer puts the most-called routines in the main code bank and groups callers with callees. A profile, or `__attribute__((fixed))`, corrects it where the static estimate is wrong.
 - **The packer is new code** with no direct precedent in GNU ld, and its placement quality decides large programs' speed. It is a separate tool, so it can be improved without touching ld.
 - **Far-pointer cost**: every far access maps the window. The loop optimization in M7 matters for asset-heavy games.

@@ -59,7 +59,7 @@ def golden():
     for op, mn, operand, zero in opcodes():
         if operand == "-":
             out.append("\t%s" % mn)
-        elif operand in ("a", "b", "c", "bc", "dd", "ee", "(bc)", "(dd)"):
+        elif operand in ("a", "b", "c", "p", "bc", "dd", "ee", "(bc)", "(dd)"):
             out.append("\t%s %s" % (mn, operand))
         elif operand == "#imm8":
             out += ["\t%s #$12" % mn, "\t%s #%%10000001" % mn, "\t%s #255" % mn,

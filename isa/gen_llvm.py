@@ -28,6 +28,7 @@ OPERANDS = {
     "a": ("_A", "R88I1", None, "a"),
     "b": ("_B", "R88I1", None, "b"),
     "c": ("_C", "R88I1", None, "c"),
+    "p": ("_P", "R88I1", None, "p"),
     "bc": ("_BC", "R88I1", None, "bc"),
     "dd": ("_DD", "R88I1", None, "dd"),
     "ee": ("_EE", "R88I1", None, "ee"),
