@@ -110,6 +110,16 @@ Both drivers link it, and for the MiSTeRocket board libmisterocket, the SDK, who
 ```
 `GAME_METRICS=1` enables the optional CPU-cycles-per-update display; press M to toggle it. The cycle counter is available in mremu with `--semihost` and reads as unavailable on hardware. For a meaningful comparison, use the same emulator, seed, compiler options and gameplay/input sequence for each build.
 
+## Compiler benchmarks
+[examples/coremark_style.c](examples/coremark_style.c) and [examples/dhrystone.c](examples/dhrystone.c) provide compact integer benchmarks for comparing the compilers. Both report a checksum and CPU cycles per iteration; the counter requires mremu's `--semihost` option. These are CoreMark-style and Dhrystone-style workloads, not the official benchmark sources or certified scores.
+```
+../r88-build/install/bin/r88-elf-gcc -O2 -o coremark-gcc.elf examples/coremark_style.c
+../r88-build/llvm/bin/clang --target=r88 -O2 -o coremark-clang.elf examples/coremark_style.c
+../r88-build/install/bin/r88-elf-gcc -O2 -o dhrystone-gcc.elf examples/dhrystone.c
+../r88-build/llvm/bin/clang --target=r88 -O2 -o dhrystone-clang.elf examples/dhrystone.c
+```
+Each benchmark links picolibc for its report. Convert each ELF with `r88-elf-objcopy -O binary` and run the resulting `.R88` file in `mremu --headless --semihost --no-save`. `COREMARK_ITERATIONS` (default 10) and `DHRYSTONE_ITERATIONS` (default 1000) can be overridden with `-D`; compare builds using identical iteration counts and compiler options.
+
 ## Building on Windows
 binutils, GCC, LLVM and picolibc build on Windows in an [MSYS2](https://www.msys2.org) UCRT64 shell (`winget install MSYS2.MSYS2`), which has the tools they need:
 ```
