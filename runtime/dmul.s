@@ -158,6 +158,28 @@ __muldf3:
 	is_zero B
 	jmpz .Lzero
 
+	; Put a byte-aligned mantissa in the multiplier when only one has one.
+	lda B0
+	jpnz .Lcheck_a_low
+	jmpr .Loperands_ordered
+.Lcheck_a_low:
+	lda A0
+	jpnz .Loperands_ordered
+	.irp k, 0, 1, 2, 3, 4, 5, 6, 7
+	lda A\k
+	ldb B\k
+	sta B\k
+	stb A\k
+	.endr
+	lda EA
+	ldb EB
+	sta EB
+	stb EA
+	lda EA+1
+	ldb EB+1
+	sta EB+1
+	stb EA+1
+.Loperands_ordered:
 	unpack A, EA
 	unpack B, EB
 	; E = ea + eb - 1023, and 6 more for the 3 shifts up that each normal
@@ -186,6 +208,27 @@ __muldf3:
 	ldc #56
 .Lmul:
 	lda B0
+	jpnz .Lmul_bit
+	cpc #8
+	jpnc .Lmul_bit
+	; A zero low byte means eight no-add rounds: shift H:B by one byte.
+	.irp k, 0, 1, 2, 3, 4, 5
+	lda B\k + 1
+	sta B\k
+	.endr
+	lda H0
+	sta B6
+	.irp k, 0, 1, 2, 3, 4, 5
+	lda H\k + 1
+	sta H\k
+	.endr
+	ldaz
+	sta H6
+	lda c
+	sub #8
+	ldc a
+	jmpr .Lmul
+.Lmul_bit:
 	lsr a			; C = the bit
 	jpnc .Lnoadd
 	lda H0
@@ -201,7 +244,9 @@ __muldf3:
 	ror \x
 	.endr
 	dec c
-	jpnz .Lmul
+	jmpz 1f
+	jmp .Lmul
+1:
 
 	; Mantissas in [1, 2) make a product in [1, 4): bring its top bit to
 	; the top, or take it as one more in the exponent

@@ -134,6 +134,24 @@ __mulsf3:
 	is_zero B0, B1, B2, B3
 	jmpz .Lzero
 
+	; Put a byte-aligned mantissa in the multiplier when only one has one.
+	lda B0
+	jpnz .Lcheck_a_low
+	jmpr .Loperands_ordered
+.Lcheck_a_low:
+	lda A0
+	jpnz .Loperands_ordered
+	.irp k, 0, 1, 2, 3
+	lda A\k
+	ldb B\k
+	sta B\k
+	stb A\k
+	.endr
+	lda EH
+	ldb EB
+	sta EB
+	stb EH
+.Loperands_ordered:
 	unpack A2, EH
 	unpack B2, EB
 	; E = ea + eb - 127
@@ -161,6 +179,27 @@ __mulsf3:
 	ldc #24
 .Lmul:
 	lda B0
+	jpnz .Lmul_bit
+	cpc #8
+	jpnc .Lmul_bit
+	; A zero low byte means eight no-add rounds: shift H:B by one byte.
+	lda B1
+	sta B0
+	lda B2
+	sta B1
+	lda H0
+	sta B2
+	lda H1
+	sta H0
+	lda H2
+	sta H1
+	ldaz
+	sta H2
+	lda c
+	sub #8
+	ldc a
+	jmpr .Lmul
+.Lmul_bit:
 	lsr a			; C = the bit
 	jpnc .Lnoadd
 	lda H0

@@ -131,6 +131,17 @@ The benchmark runs 512 scripted updates by default, including game logic, sprite
 ```
 Each benchmark links picolibc for its report. Convert each ELF with `r88-elf-objcopy -O binary` and run the resulting `.R88` file in `mremu --headless --semihost --no-save`. `COREMARK_ITERATIONS` (default 10) and `DHRYSTONE_ITERATIONS` (default 1000) can be overridden with `-D`; compare builds using identical iteration counts and compiler options.
 
+## Floating-point helper benchmark
+[examples/fp_bench.c](examples/fp_bench.c) measures 128 single-precision and 32 double-precision adds, multiplies and divides. It reports cycles and a result checksum for each helper; use identical options and mremu settings for comparisons:
+```
+../r88-build/install/bin/r88-elf-gcc -O2 -o fp-gcc.elf examples/fp_bench.c
+../r88-build/llvm/bin/clang --target=r88 -O2 -o fp-clang.elf examples/fp_bench.c
+../r88-build/install/bin/r88-elf-objcopy -O binary fp-gcc.elf fp-gcc.R88
+../r88-build/install/bin/r88-elf-objcopy -O binary fp-clang.elf fp-clang.R88
+../misterocket/emu/mremu --headless --no-save --semihost --fixed-random 1 fp-gcc.R88
+../misterocket/emu/mremu --headless --no-save --semihost --fixed-random 1 fp-clang.R88
+```
+
 `examples/far_access.c` compares ordinary `__far` indexing with the sequential
 byte iterator in `<misterocket/far_iter.h>`. The iterator maps slot 6 once,
 walks the mapped window, changes pages only at 8 KB boundaries, and restores
