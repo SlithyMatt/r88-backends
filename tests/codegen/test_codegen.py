@@ -28,6 +28,7 @@ import concurrent.futures
 import glob
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -160,6 +161,7 @@ class Tools:
             a, b = os.path.join(args.tools, installed), os.path.join(args.tools, built)
             return a if os.path.exists(a) else b
         self.gcc = args.compiler == "gcc"
+        self.cflags = shlex.split(args.cflags)
         if self.gcc:
             self.cc = [os.path.join(args.install, "bin", "r88-elf-gcc")]
         else:
@@ -262,7 +264,7 @@ class Tools:
         "pass", or what went wrong."""
         name = "%s%s" % (os.path.basename(src)[:-2], level)
         base = os.path.join(work, name)
-        rc, _, err = run(self.cc + [level, "-c", "-o", base + ".o", src] + flags)
+        rc, _, err = run(self.cc + [level, "-c", "-o", base + ".o", src] + flags + self.cflags)
         if rc is None or rc:
             return "compile: " + first_error(err)
         rc, err = self.link(rt, base + ".o", base + ".elf")
@@ -394,6 +396,8 @@ def main():
     ap.add_argument("--install", default=os.path.join(WORKSPACE, "r88-build", "install"))
     ap.add_argument("-j", type=int, default=4,
                     help="tests at a time (default 4: each may use up to 2 GB)")
+    ap.add_argument("--cflags", default="",
+                    help="extra compiler options for every test, e.g. -mstatic-frames")
     ap.add_argument("--survey", action="store_true")
     ap.add_argument("--update", action="store_true")
     ap.add_argument("-v", action="store_true", help="show each failure's reason")

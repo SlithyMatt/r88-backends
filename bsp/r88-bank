@@ -117,6 +117,7 @@ class Object:
             return d[base:d.index(b"\0", base)].decode("latin-1")
 
         callgraph_sections = []
+        empty = set()               # allocated sections of size 0 (a function with no code)
         for i, (name, typ, flags, _, off, size, link, info, _, _) in enumerate(shdrs):
             sname = strtab(shstrndx, name)
             if typ == SHT_SYMTAB:
@@ -127,7 +128,9 @@ class Object:
             elif typ == SHT_RELA:
                 rels = [struct.unpack_from("<IIi", d, off + 12 * j) for j in range(size // 12)]
                 self.relas.append((info, [(o, r & 0xFF, r >> 8, a) for o, r, a in rels]))
-            elif flags & SHF_ALLOC and size:
+            elif flags & SHF_ALLOC and not size:
+                empty.add(i)
+            elif flags & SHF_ALLOC:
                 u = self.units.get(sname)
                 if u is None:
                     u = self.units[sname] = Unit(self, sname, 0, bool(flags & SHF_EXEC),
@@ -149,6 +152,8 @@ class Object:
                 if fnidx is None or fnidx >= len(self.syms):
                     raise Error("%s: .r88.callgraph record has no function relocation" %
                                 self.display)
+                if self.syms[fnidx][4] in empty and not frame_size:
+                    continue    # no code, so nothing to place and no frame to overlay
                 fn = self.by_index.get(self.syms[fnidx][4])
                 frame = self.by_index.get(self.syms[frameidx][4]) if frameidx is not None else None
                 if fn is None or (frame_size and frame is None):

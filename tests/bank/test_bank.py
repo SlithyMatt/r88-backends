@@ -477,6 +477,40 @@ helper:	rts
         check(rc != 0 and "reaches an indirect call" in err,
               "static callers reject dynamic callees with indirect calls")
 
+    # A function with no code (Clang's -O2 output for one that only does
+    # undefined behaviour) is an empty section that still has a call-graph
+    # record; it has nothing to place, and mustn't stop the link
+    empty_s = os.path.join(work, "empty-fn.s")
+    empty_o = os.path.join(work, "empty-fn.o")
+    empty_ld = os.path.join(work, "empty-fn.ld")
+    with open(empty_s, "w") as f:
+        f.write("""
+	.section .text.g,"ax"
+	.globl g
+	.type g,@function
+g:
+	.section .text.main,"ax"
+	.globl main
+	.type main,@function
+main:	rts
+	.section .r88.frame.main,"aw",@nobits
+.Lempty_frame_main:	.space 6
+	.section .r88.callgraph,"",@progbits
+	.4byte g
+	.4byte 0
+	.4byte 0
+	.4byte 1
+	.4byte main
+	.4byte .Lempty_frame_main
+	.4byte 6
+	.4byte 1
+""")
+    rc, _, err = run([t["as"], "-o", empty_o, empty_s])
+    check(rc == 0, "empty-function fixture assembles: " + err)
+    if rc == 0:
+        rc, _, err = run([sys.executable, PACKER, "-o", empty_ld, "--entry", "main", empty_o])
+        check(rc == 0, "a function with no code doesn't stop the packer: " + err)
+
     # A function bigger than a code bank goes in the main bank, where the
     # rest of the code can't, so that it's banked
     calls = "".join("\tjsr f%d\n" % i for i in range(6))
