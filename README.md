@@ -98,6 +98,18 @@ Both drivers link it, and for the MiSTeRocket board libmisterocket, the SDK, who
 ../misterocket/emu/mremu hello.R88
 ```
 
+## Starfall benchmark game
+[examples/starfall.c](examples/starfall.c) is a small side-scrolling shooter built with the MiSTeRocket SDK. Move with the arrows or WASD, fire with Space or controller A/B, and start or restart with Enter or controller Start. Compile it with either compiler; use the same optimization and metrics options when comparing:
+```
+../r88-build/install/bin/r88-elf-gcc -O2 -DGAME_METRICS=1 -o starfall-gcc.elf examples/starfall.c
+../r88-build/llvm/bin/clang --target=r88 -O2 -DGAME_METRICS=1 -o starfall-clang.elf examples/starfall.c
+../r88-build/install/bin/r88-elf-objcopy -O binary starfall-gcc.elf starfall-gcc.R88
+../r88-build/install/bin/r88-elf-objcopy -O binary starfall-clang.elf starfall-clang.R88
+../misterocket/emu/mremu --semihost --fixed-random 1 starfall-gcc.R88
+../misterocket/emu/mremu --semihost --fixed-random 1 starfall-clang.R88
+```
+`GAME_METRICS=1` enables the optional CPU-cycles-per-update display; press M to toggle it. The cycle counter is available in mremu with `--semihost` and reads as unavailable on hardware. For a meaningful comparison, use the same emulator, seed, compiler options and gameplay/input sequence for each build.
+
 ## Building on Windows
 binutils, GCC, LLVM and picolibc build on Windows in an [MSYS2](https://www.msys2.org) UCRT64 shell (`winget install MSYS2.MSYS2`), which has the tools they need:
 ```
