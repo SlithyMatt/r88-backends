@@ -115,6 +115,6 @@ DWARF register numbers:
 | 7 | PC, the return address column |
 | 16–31 | `__r0`–`__r15` |
 
-A 16-bit value in BC is described as two pieces, C then B. The CFA is the value SP had before the `JSR`, so the return address is at CFA − 2. The rest of DWARF for the Rocket88, such as how banked code is described, is defined at milestone M8, as an addition.
+A 16-bit value in BC is described as two pieces, C then B. The CFA is the value SP had before the `JSR`, so the return address is at CFA − 2. DWARF code addresses use LMAs, giving banked code unique addresses; data addresses and ELF symbol values remain VMAs, as defined in [ELF.md](ELF.md).
 
-DWARF addresses are 32 bits even though the CPU's PC is 16 bits. This leaves room for unique load addresses when code is placed in multiple banks; the bank-aware line-table mapping is part of M8. GCC's call-frame information uses DWARF register 5 for SP and register 7 as the return-address column, matching the table above.
+DWARF addresses are 32 bits even though the CPU's PC is 16 bits. This leaves room for unique load addresses when code is placed in multiple banks. GCC and Clang call-frame information use DWARF register 5 for SP and register 7 as the return-address column, with the CFA at entry SP + 2 and the return address at CFA − 2.

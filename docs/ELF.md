@@ -21,6 +21,8 @@ A section's **VMA is the address the CPU sees**, and its **LMA is its physical a
 
 Symbol values are VMAs. ELF32 addresses are 32 bits, so a far object's address fits.
 
+At final link, `R_R88_32` relocations from DWARF sections to code use the code's LMA, so code addresses are unique across banks. Data addresses and ELF symbol values remain VMAs. A debugger combines the CPU-visible PC with the current MMU page to look up the corresponding DWARF address.
+
 ## Relocations
 Relocation sections are **`SHT_RELA`**. In the table, S is the symbol's value (its VMA), A the addend and P the address of the field being relocated. **LMA(x)** is x's load address: its output section's LMA plus x's offset in that section. **S′** is S, unless S is a banked function called from outside its bank, in which case it is the address of that function's bank stub (DESIGN.md 7.2).
 

@@ -140,30 +140,43 @@ def bank_errors(t, work):
 
 
 def debug_refs(t, work):
-    """Debugging information (not loaded) may refer to anything in a bank:
-    it gets the address in the bank window, with no stub and no error"""
+    """DWARF code addresses use LMA, while normal references use VMA."""
     base = os.path.join(work, "debug")
     with open(base + ".s", "w") as f:
         f.write("\t.section .text.main,\"ax\"\nmain:\trts\n"
                 "\t.section .text.bank8.f,\"ax\"\n\t.type f8, @function\nf8:\trts\n"
                 "table8:\t.byte 1\n"
-                "\t.section .debug_info,\"\",@progbits\n\t.2byte f8\n\t.2byte table8\n")
+                "\t.section .debug_info,\"\",@progbits\n\t.4byte f8\n\t.4byte table8\n"
+                "\t.section .debug_frame,\"\",@progbits\n\t.4byte f8\n"
+                "\t.section .debug_line,\"\",@progbits\n\t.4byte f8\n\t.4byte table8\n")
     rc, _, err = run([t["as"], "-o", base + ".o", base + ".s"])
     check(rc == 0, "debug.s assembles: " + err)
     rc, _, err = run([t["ld"], "-T", BANKED, "-o", base + ".elf", base + ".o"])
     check(rc == 0, "ld links debugging information that refers into a bank: " + err)
     if rc:
         return
-    rc, _, err = run([t["objcopy"], "--dump-section", ".debug_info=" + base + ".bin",
+    rc, _, err = run([t["objcopy"], "--dump-section", ".debug_info=" + base + ".info",
+                      "--dump-section", ".debug_frame=" + base + ".frame",
+                      "--dump-section", ".debug_line=" + base + ".line",
                       base + ".elf", base + ".tmp"])
-    check(rc == 0, "objcopy dumps .debug_info: " + err)
-    data = open(base + ".bin", "rb").read() if rc == 0 else b""
+    check(rc == 0, "objcopy dumps DWARF sections: " + err)
+    info = open(base + ".info", "rb").read() if rc == 0 else b""
+    frame = open(base + ".frame", "rb").read() if rc == 0 else b""
+    line = open(base + ".line", "rb").read() if rc == 0 else b""
     syms = symbols(t, base + ".elf")
-    got = [int.from_bytes(data[i:i + 2], "little") for i in (0, 2)] if len(data) >= 4 else []
-    want = [syms.get("f8"), syms.get("table8")]
-    check(got == want and want[0] is not None and 0xA000 <= want[0] < 0xC000,
-          "debugging information gets f8 and table8 at their bank window addresses "
-          "(got %r, want %r)" % (got, want))
+    vma = [syms.get("f8"), syms.get("table8")]
+    line_lma = ([0x10000 + value - 0xA000 for value in vma]
+                if all(value is not None for value in vma) else [])
+    got_info = [int.from_bytes(info[i:i + 4], "little") for i in (0, 4)] \
+        if len(info) >= 8 else []
+    got_frame = int.from_bytes(frame[:4], "little") if len(frame) >= 4 else None
+    got_lma = [int.from_bytes(line[i:i + 4], "little") for i in (0, 4)] \
+        if len(line) >= 8 else []
+    check(bool(line_lma) and got_info == line_lma and got_frame == line_lma[0]
+          and got_lma == line_lma and line_lma[0] == 0x10000,
+          "DWARF code addresses use unique bank LMAs "
+          "(info %r, frame %r, line %r; want %r)"
+          % (got_info, got_frame, got_lma, line_lma))
 
 
 def main():

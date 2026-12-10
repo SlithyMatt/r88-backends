@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that both R88 compilers emit 32-bit DWARF line-table addresses.
+"""Check DWARF line tables and call-frame info from both R88 compilers.
 
     python3 tests/debug/test_debug_info.py [--llvm DIR] [--install DIR]
         [--tools DIR]
@@ -51,7 +51,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="r88-dwarf-") as work:
         for name, compiler in compilers.items():
             obj = os.path.join(work, name.lower() + ".o")
-            rc, output = run(compiler + ["-g", "-O0", "-c", "-o", obj, SOURCE])
+            rc, output = run(
+                compiler + ["-g", "-funwind-tables", "-O0", "-c", "-o", obj, SOURCE])
             check(rc == 0, "%s compiles debug fixture: %s" % (name, output.strip()))
             if rc:
                 continue
@@ -71,11 +72,16 @@ def main():
             check(rc == 0 and has_source_line is not None,
                   "%s line table maps source line 3 to code" % name)
 
-            if name == "GCC":
-                rc, frames = run([readelf, "--debug-dump=frames-interp", obj])
-                check(rc == 0 and re.search(r"\bra=7\b", frames) is not None
-                      and "r5+0" in frames,
-                      "GCC call-frame info uses the ABI PC and SP registers")
+            rc, frames = run([readelf, "--debug-dump=frames-interp", obj])
+            check(rc == 0 and re.search(r"\bra=7\b", frames) is not None
+                  and "r5+2" in frames and "c-2" in frames,
+                  "%s call-frame info matches the ABI's entry stack" % name)
+
+            if name in ("GCC", "Clang"):
+                cfa_offsets = [int(offset) for offset in re.findall(r"\br5\+(\d+)\b", frames)]
+                check(any(offset > 2 for offset in cfa_offsets)
+                      and cfa_offsets[-1:] == [2],
+                      "%s describes and restores its allocated stack frame" % name)
 
     print("%d passed, %d failed" % (passed, len(failures)))
     return bool(failures)
