@@ -11,9 +11,11 @@
 # texinfo isn't needed.
 #
 # GDB needs GMP and MPFR: Homebrew's on macOS, the system's (libgmp-dev,
-# libmpfr-dev) on Linux, MSYS2's on Windows. They are linked statically, so
-# the release packages need neither: configure is pointed at a directory
-# that holds only their static libraries. GDB is built without Python,
+# libmpfr-dev) on Linux, MSYS2's on Windows. On Linux and macOS they are
+# linked statically, so the release packages need neither: configure is
+# pointed at a directory that holds only their static libraries. MSYS2's
+# headers are for its DLLs, which scripts/package.sh copies beside the
+# programs, as it does for GCC's. GDB is built without Python,
 # expat and the other optional libraries for the same reason; the Rocket88
 # target needs none of them.
 set -e
@@ -46,19 +48,28 @@ static_lib() {
 	cp "$a" "$DEPS/lib/"
 	[ -z "$inc" ] || echo "--with-$1-include=$inc"
 }
-static_lib gmp > "$DEPS/gmp.opt"
-static_lib mpfr > "$DEPS/mpfr.opt"
-INCLUDE_OPTS="$(cat "$DEPS/gmp.opt") $(cat "$DEPS/mpfr.opt")"
+case "$(uname -s)" in
+MINGW*|MSYS*)
+	LIB_OPTS=
+	;;
+*)
+	static_lib gmp > "$DEPS/gmp.opt"
+	static_lib mpfr > "$DEPS/mpfr.opt"
+	LIB_OPTS="--with-gmp-lib=$DEPS/lib --with-mpfr-lib=$DEPS/lib"
+	LIB_OPTS="$LIB_OPTS $(cat "$DEPS/gmp.opt") $(cat "$DEPS/mpfr.opt")"
+	;;
+esac
 
 cd "$BUILD"
 # A build configured another way (with the shared libraries) is configured
 # again
-if [ -f config.status ] && ! grep -q -- "--with-gmp-lib=$DEPS/lib" config.status; then
+if [ -f config.status ] && [ -n "$LIB_OPTS" ] &&
+	! grep -q -- "--with-gmp-lib=$DEPS/lib" config.status; then
 	rm -f config.status gdb/config.status
 fi
 if [ ! -f config.status ]; then
 	"$SRC/configure" --target=r88-elf --prefix="$PREFIX" \
-		--with-gmp-lib="$DEPS/lib" --with-mpfr-lib="$DEPS/lib" $INCLUDE_OPTS \
+		$LIB_OPTS \
 		--disable-binutils --disable-gas --disable-ld --disable-gold --disable-gprof \
 		--disable-gprofng --disable-sim --disable-gdbserver --disable-nls \
 		--disable-werror --disable-source-highlight --without-zstd --without-python \
