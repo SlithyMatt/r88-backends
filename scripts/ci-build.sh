@@ -4,9 +4,9 @@
 #
 #   scripts/ci-build.sh gcc|clang|sdk VERSION [OUTDIR]
 #
-# gcc:   binutils, GCC (relocatable, with GMP, MPFR and MPC built in, but on
-#        Windows, where they are MSYS2's DLLs), the runtime and picolibc
-# clang: binutils, LLVM and Clang, the runtime and picolibc
+# gcc:   binutils, GDB, GCC (relocatable, with GMP, MPFR and MPC built in, but
+#        on Windows, where they are MSYS2's DLLs), the runtime and picolibc
+# clang: binutils, GDB, LLVM and Clang, the runtime and picolibc
 # sdk:   binutils, and the SDK package with its PDF (which needs the Python
 #        package markdown and Chrome: scripts/make-pdf.py)
 #
@@ -32,12 +32,14 @@ gcc)
 		(cd "$WS/gcc" && ./contrib/download_prerequisites --no-isl)
 	fi
 	"$S/build-binutils.sh"
+	"$S/build-gdb.sh"
 	R88_RELOCATABLE=1 "$S/build-gcc.sh"
 	"$S/build-libc.sh" gcc
 	;;
 clang)
 	"$S/get-forks.sh" binutils-gdb llvm-project picolibc
 	"$S/build-binutils.sh"
+	"$S/build-gdb.sh"
 	"$S/build-llvm.sh"
 	"$S/build-runtime.sh"
 	"$S/build-libc.sh" clang

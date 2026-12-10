@@ -3,12 +3,14 @@
 #
 #   scripts/package.sh gcc|clang|sdk VERSION [OUTDIR]
 #
-# gcc:   r88-gcc-VERSION-HOST.tar.xz (.zip on Windows): binutils, r88-elf-gcc
+# gcc:   r88-gcc-VERSION-HOST.tar.xz (.zip on Windows): binutils, r88-elf-gdb,
+#        r88-elf-gcc
 #        and its sysroot (picolibc, the runtime, libmisterocket, the board
 #        files), from ../r88-build/install, as scripts/build-binutils.sh,
-#        build-gcc.sh and build-libc.sh gcc leave it.
+#        build-gdb.sh, build-gcc.sh and build-libc.sh gcc leave it.
 # clang: r88-clang-VERSION-HOST: clang, llvm-mc, llvm-objdump, llvm-readobj
-#        and llc from ../r88-build/llvm, binutils from ../r88-build/install,
+#        and llc from ../r88-build/llvm, binutils and r88-elf-gdb from
+#        ../r88-build/install,
 #        and clang's sysroot, ../r88-build/llvm/r88-elf (build-runtime.sh,
 #        build-libc.sh clang).
 # sdk:   misterocket-sdk-c-VERSION.zip: the SDK's headers, libmisterocket.a
@@ -169,6 +171,12 @@ library (picolibc), the runtime and, for MiSTeRocket, the SDK
 (<misterocket/sdk.h>; its API reference is in the SDK package) are linked
 without being asked. Add bin to PATH to use the tools by name.
 
+To debug, build with -g, start the program in mremu with its GDB stub and
+connect bin/r88-elf-gdb to it:
+
+  mremu --gdb 1234 prog.R88
+  bin/r88-elf-gdb prog.elf -ex "target remote 127.0.0.1:1234"
+
 Linking needs Python 3: the bank packer, r88-bank, is a Python script. On
 Windows, python.exe is found on PATH, or set R88_PYTHON to its path.
 On macOS, if the system refuses to run the programs of a downloaded
@@ -184,6 +192,7 @@ EOF
 case $KIND in
 gcc)
 	need "$INSTALL/bin/r88-elf-gcc$EXE"
+	need "$INSTALL/bin/r88-elf-gdb$EXE"
 	need "$INSTALL/r88-elf/lib/libc.a"
 	cp -R "$INSTALL/." "$STAGE/"
 	rm -rf "$STAGE/share/man" "$STAGE/share/info" "$STAGE/share/locale"
@@ -194,14 +203,17 @@ gcc)
 	;;
 clang)
 	need "$LLVM/bin/clang$EXE"
+	need "$INSTALL/bin/r88-elf-gdb$EXE"
 	need "$LLVM/r88-elf/lib/libc.a"
 	mkdir -p "$STAGE/bin" "$STAGE/lib"
 	for t in clang llvm-mc llvm-objdump llvm-readobj llc; do
 		cp -L "$LLVM/bin/$t$EXE" "$STAGE/bin/"
 	done
-	for t in $BINUTILS; do
+	for t in $BINUTILS gdb; do
 		[ -e "$INSTALL/bin/r88-elf-$t$EXE" ] && cp -L "$INSTALL/bin/r88-elf-$t$EXE" "$STAGE/bin/"
 	done
+	mkdir -p "$STAGE/share"
+	cp -R "$INSTALL/share/gdb" "$STAGE/share/"
 	cp -R "$LLVM/lib/clang" "$STAGE/lib/"
 	cp -R "$LLVM/r88-elf" "$STAGE/r88-elf"
 	relink_ld "$STAGE"

@@ -2,7 +2,7 @@
 
 Compiler toolchain support for the [ROCKET88](https://github.com/SlithyMatt/rocket88) 8-bit CPU: a GNU binutils port, a GCC backend, a Clang/LLVM backend, and the shared pieces both depend on (ABI, ELF definitions, runtime library, C library port, linker scripts and an instruction-set simulator for testing). The toolchains target ROCKET88 v1.0 beta 2 and later (MiSTeRocket v1.0 beta 2), whose overflow flag they use for signed comparisons.
 
-Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included, and **GCC compiles C** (M4): the same tests and programs pass with `r88-elf-gcc`. **The runtime and the C library are done** (M5): both compilers link picolibc and libmisterocket, `printf` works and a C port of the MiSTeRocket hello demo draws the same screen as the assembly one (both compilers' builds of it and of a `printf` hello world run on a MiSTer); both have software floating point. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
+Status: **binutils done** (milestone M2), with the object format and C ABI frozen as v0, **LLVM's MC layer done** (M3a): llvm-mc assembles as gas does, **Clang compiles C** (M3b): about 1,300 of GCC's torture tests run correctly on mremu at -O0 and at -O2, banked and `__far` programs included, and **GCC compiles C** (M4): the same tests and programs pass with `r88-elf-gcc`. **The runtime and the C library are done** (M5): both compilers link picolibc and libmisterocket, `printf` works and a C port of the MiSTeRocket hello demo draws the same screen as the assembly one (both compilers' builds of it and of a `printf` hello world run on a MiSTer); both have software floating point. **Interop and conformance** (M6), **optimization** (M7) and **debugging** (M8: DWARF line tables and call-frame information, and `r88-elf-gdb` with mremu's GDB stub) are done too, and 1.0 is these features plus bug fixes. See [docs/DESIGN.md](docs/DESIGN.md) for the design and integration plan, [docs/ELF.md](docs/ELF.md) for the object format and [docs/ABI.md](docs/ABI.md) for the C ABI.
 
 | Path | |
 |---|---|
@@ -18,8 +18,8 @@ Status: **binutils done** (milestone M2), with the object format and C ABI froze
 
 ## Releases
 Each release on the [Releases](https://github.com/SlithyMatt/r88-backends/releases) page has the toolchains built for Linux (x64), macOS (Apple silicon) and Windows (x64), ready to unpack and use:
-- `r88-gcc-VERSION-HOST`: binutils and `r88-elf-gcc`, with picolibc, the runtime and the MiSTeRocket SDK;
-- `r88-clang-VERSION-HOST`: binutils and Clang, with the same libraries;
+- `r88-gcc-VERSION-HOST`: binutils, `r88-elf-gdb` and `r88-elf-gcc`, with picolibc, the runtime and the MiSTeRocket SDK;
+- `r88-clang-VERSION-HOST`: binutils, `r88-elf-gdb` and Clang, with the same libraries;
 - `misterocket-sdk-c-VERSION.zip`: the MiSTeRocket SDK for C, with its [API reference](sdk-glue/API.md) as a PDF.
 
 Each toolchain unpacks into one directory that works from wherever it is put; its `README.txt` says how to use it. Linking needs Python 3, for the bank packer.
@@ -27,7 +27,7 @@ Each toolchain unpacks into one directory that works from wherever it is put; it
 ## CI
 GitHub Actions builds from the commits of the other repositories that [scripts/forks.txt](scripts/forks.txt) pins: `scripts/get-forks.sh` clones them beside this repository, and `scripts/get-forks.sh --update` writes the checkouts' commits into it, to move the pins.
 - **Every push** ([check.yml](.github/workflows/check.yml)): binutils, mremu and r88asm, then the SDK conversion check and the encoding, ELF, link, bank packer and ROM tests, and the SDK package.
-- **A tag `v*`** ([release.yml](.github/workflows/release.yml)): both toolchains for the three hosts and the SDK package, each built from nothing by `scripts/ci-build.sh` and checked by `scripts/test-package.sh`, which unpacks it elsewhere, builds programs with it and runs one on mremu. On Linux the codegen and C library tests run with each compiler too. Then the packages are published as the tag's release. Run by hand, the workflow does the same without publishing.
+- **A tag `v*`** ([release.yml](.github/workflows/release.yml)): both toolchains for the three hosts and the SDK package, each built from nothing by `scripts/ci-build.sh` and checked by `scripts/test-package.sh`, which unpacks it elsewhere, builds programs with it, runs one on mremu and debugs one there with the package's GDB. On Linux the codegen and C library tests run with each compiler too. Then the packages are published as the tag's release. Run by hand, the workflow does the same without publishing.
 
 `scripts/ci-build.sh gcc|clang|sdk VERSION` does locally what a release job does, in `../r88-build`.
 
@@ -43,6 +43,17 @@ python3 tests/bank/test_bank.py
 python3 tests/rom/test_rom.py       # needs ../rocket88 and Icarus Verilog
 ```
 Building needs a C compiler, make, bison and flex. Changing the fork's `configure.ac` or `Makefile.am` files also needs autoconf 2.69 and automake 1.15.1 exactly: `scripts/setup-autotools.sh` builds them.
+
+## Debugging with GDB
+The same fork has GDB's Rocket88 target. `scripts/build-gdb.sh` builds `r88-elf-gdb` into `../r88-build/install/bin`; it needs GMP and MPFR (Homebrew's `gmp` and `mpfr`, or `libgmp-dev` and `libmpfr-dev`), which it links statically. Build a program with `-g`, start it in mremu with its GDB stub, which pauses the CPU until the debugger resumes it, and connect:
+```
+scripts/build-gdb.sh
+../r88-build/install/bin/r88-elf-gcc -g -O0 -o prog.elf prog.c
+../r88-build/install/bin/r88-elf-objcopy -O binary prog.elf prog.R88
+../misterocket/emu/mremu --gdb 1234 prog.R88 &
+../r88-build/install/bin/r88-elf-gdb prog.elf -ex "target remote 127.0.0.1:1234"
+```
+Breakpoints, stepping and backtraces work with both compilers' code, banked code included: the line tables and call-frame information give bank-unique addresses (docs/ELF.md).
 
 ## Building LLVM and Clang
 The LLVM target and Clang's support for it are on the `r88` branch of [SlithyMatt/llvm-project](https://github.com/SlithyMatt/llvm-project), based on LLVM 23.1. Clone it beside this repository. Building needs CMake and Ninja, and binutils (above). So that a 16 GB machine doesn't run out of memory, the script runs 4 compile jobs and 1 link at a time; `R88_COMPILE_JOBS` changes the 4.

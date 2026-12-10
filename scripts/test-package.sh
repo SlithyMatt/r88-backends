@@ -2,7 +2,9 @@
 # Check a toolchain package from scripts/package.sh where it was never
 # built: unpack it into a new directory, compile examples/hello.c and a
 # program that uses printf and double with it, and run that one on mremu
-# if there is one ($MREMU, or ../misterocket/emu/mremu).
+# if there is one ($MREMU, or ../misterocket/emu/mremu). Then check that
+# r88-elf-gdb reads a program's debug information and, with mremu, that it
+# stops at a breakpoint through mremu's GDB stub and backtraces.
 #
 #   scripts/test-package.sh TOOLCHAIN_ARCHIVE [SDK_ZIP]
 #
@@ -61,6 +63,46 @@ if [ -x "$MREMU" ]; then
 	echo "ok: printf.R88 runs on mremu"
 else
 	echo "(no mremu: not run)"
+fi
+
+# GDB: stop in a function, then a backtrace through the call-frame info
+GDB=$TC/bin/r88-elf-gdb
+[ -x "$GDB" ] || [ -x "$GDB.exe" ] || fail "no r88-elf-gdb"
+cat > square.c <<'EOF'
+#include <stdio.h>
+static int square(int x)
+{
+	return x * x;
+}
+int main(void)
+{
+	printf("%d\n", square(7));
+	return 0;
+}
+EOF
+$CC -g -O0 -o square.elf square.c || fail "square.c doesn't build with -g"
+"$OBJCOPY" -O binary square.elf square.R88 || fail "objcopy"
+out=$("$GDB" -nx -batch -ex "info line square" square.elf 2>&1) ||
+	fail "r88-elf-gdb doesn't run: $out"
+case $out in *'"square.c"'*) ;; *) fail "r88-elf-gdb reads no line table: $out" ;; esac
+echo "ok: r88-elf-gdb reads the debug information"
+if [ -x "$MREMU" ]; then
+	port=$("$PYTHON" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+	"$MREMU" --headless --no-save --semihost --gdb "$port" square.R88 > mremu-gdb.txt 2>&1 &
+	emu=$!
+	out=
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		sleep 1
+		out=$("$GDB" -nx -batch -ex "target remote 127.0.0.1:$port" -ex "break square" \
+			-ex continue -ex bt -ex kill square.elf 2>&1) && break
+	done
+	kill $emu 2>/dev/null || true
+	wait $emu 2>/dev/null || true
+	case $out in
+	*'#0  square (x=7) at square.c:4'*'in main () at square.c:8'*) ;;
+	*) fail "r88-elf-gdb on mremu: $out" ;;
+	esac
+	echo "ok: r88-elf-gdb stops at a breakpoint on mremu and backtraces"
 fi
 
 if [ -n "$SDKZIP" ]; then

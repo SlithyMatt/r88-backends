@@ -3,8 +3,8 @@
 # builds and tests the same packages and keeps them as the run's artifacts,
 # without a release.
 #
-#   r88-gcc-VERSION-HOST     binutils, GCC (C), picolibc, the runtime, the SDK
-#   r88-clang-VERSION-HOST   binutils, Clang, the same libraries
+#   r88-gcc-VERSION-HOST     binutils, GDB, GCC (C), picolibc, the runtime, the SDK
+#   r88-clang-VERSION-HOST   binutils, GDB, Clang, the same libraries
 #   misterocket-sdk-c-VERSION.zip   the SDK for C, with its API reference (PDF)
 #
 # for HOST linux-x64, macos-arm64 and windows-x64. Each is built from the
@@ -78,12 +78,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bison flex m4 ninja-build ccache libsdl2-dev
+          sudo apt-get install -y --no-install-recommends bison flex m4 ninja-build ccache libsdl2-dev \
+            libgmp-dev libmpfr-dev libncurses-dev
           echo "R88_COMPILE_JOBS=4" >> "$GITHUB_ENV"
       - name: Install the tools (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install ninja ccache xz
+          brew install ninja ccache xz gmp mpfr
           # 7 GB of memory: 2 LLVM compile jobs at a time
           echo "R88_COMPILE_JOBS=2" >> "$GITHUB_ENV"
       - name: Install Meson
