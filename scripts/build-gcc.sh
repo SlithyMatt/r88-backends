@@ -52,6 +52,10 @@ cd "$BUILD"
 if [ -f config.status ] && ! grep -q enable-initfini-array config.status; then
 	rm -f config.status gcc/config.status gcc/Makefile
 fi
+# Built before gas had call-frame directives: the same
+if grep -qs 'define HAVE_GAS_CFI_DIRECTIVE 0' gcc/auto-host.h; then
+	rm -f config.status gcc/config.status gcc/config.cache gcc/Makefile gcc/auto-host.h
+fi
 if [ ! -f config.status ]; then
 	"$SRC/configure" --target=r88-elf --prefix="$PREFIX" --enable-languages=c \
 		--disable-nls --disable-shared --disable-threads --disable-libssp \

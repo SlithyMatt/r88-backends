@@ -123,9 +123,11 @@ jobs:
           if [ ${{ matrix.kind }} = gcc ]; then
             python3 tests/libc/test_libc.py --compiler gcc
             python3 tests/codegen/test_codegen.py --compiler gcc
+            python3 tests/debug/test_unwind.py --compiler gcc
           else
             python3 tests/libc/test_libc.py --compiler clang
             python3 tests/codegen/test_codegen.py
+            python3 tests/debug/test_unwind.py --compiler clang
           fi
 
       - uses: actions/upload-artifact@v7

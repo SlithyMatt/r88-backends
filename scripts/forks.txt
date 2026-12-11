@@ -5,9 +5,9 @@
 # scripts/get-forks.sh --update writes the checkouts' commits here.
 #
 # name          repository                                       branch  commit
-binutils-gdb    https://github.com/SlithyMatt/binutils-gdb.git   r88     73bac70dbd177a2d72136dbd99b3fc92444f0f35
-gcc             https://github.com/SlithyMatt/gcc.git            r88     2414f10fcfa24fe7908cba53b47eefc36e5cace6
-llvm-project    https://github.com/SlithyMatt/llvm-project.git   r88     9b125586e13769bb9e1eebadb8d1762124336d69
+binutils-gdb    https://github.com/SlithyMatt/binutils-gdb.git   r88     2654c0698e0b62a49c7f0adcb9c7d8178ad7be5f
+gcc             https://github.com/SlithyMatt/gcc.git            r88     84761505a181ced1b5761394567cdd7d8a48a250
+llvm-project    https://github.com/SlithyMatt/llvm-project.git   r88     176b9c566b59da01abb5d0bdc3bbd8ecef0da0a5
 picolibc        https://github.com/SlithyMatt/picolibc.git       r88     52fc291e2d7fd7ecf617632a6ea8d7ac09243397
 misterocket     https://github.com/SlithyMatt/misterocket.git    main    526421c7a93401bb5131c2b869f371c55eb0e4e8
 rocket88        https://github.com/SlithyMatt/rocket88.git       main    9dd670d00fe46405e2d28c8fcfeff611cd82e220
