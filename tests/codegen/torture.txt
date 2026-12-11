@@ -416,6 +416,7 @@
 920501-3.c -O0 -O2
 920501-4.c -O0 -O2
 920501-5.c -O0 -O2
+920501-6.c -O0 -O2
 920506-1.c -O0 -O2
 920520-1.c -O0 -O2
 920603-1.c -O0 -O2
@@ -470,7 +471,7 @@
 930518-1.c -O0 -O2
 930526-1.c -O0 -O2
 930527-1.c -O0 -O2
-930529-1.c -O0
+930529-1.c -O0 -O2
 930603-1.c -O2
 930603-2.c -O0 -O2
 930603-3.c -O0 -O2
@@ -576,7 +577,7 @@
 960909-1.c -O0 -O2
 961004-1.c -O0 -O2
 961017-1.c -O0 -O2
-961017-2.c -O2
+961017-2.c -O0 -O2
 961026-1.c -O0 -O2
 961112-1.c -O0 -O2
 961122-1.c -O0 -O2
@@ -754,6 +755,7 @@ mayalias-1.c -O0 -O2
 mayalias-2.c -O0 -O2
 mayalias-3.c -O0 -O2
 medce-1.c -O2
+memcpy-2.c -O0 -O2
 memset-4.c -O0 -O2
 minmaxcmp-1.c -O0 -O2
 misalign.c -O0 -O2
@@ -1299,6 +1301,8 @@ shiftopt-1.c -O0 -O2
 signed1bitfield-1.c -O0 -O2
 simd-4.c -O2
 ssad-run.c -O0 -O2
+strcmp-1.c -O0 -O2
+strcpy-1.c -O0 -O2
 strcpy-2.c -O0 -O2
 strct-pack-1.c -O2
 strct-pack-2.c -O0 -O2
@@ -1308,6 +1312,7 @@ strct-stdarg-1.c -O0 -O2
 strct-varg-1.c -O0 -O2
 string-opt-17.c -O0 -O2
 string-opt-18.c -O0 -O2
+strncmp-1.c -O0 -O2
 struct-aliasing-1.c -O0 -O2
 struct-cpy-1.c -O0 -O2
 struct-ini-1.c -O0 -O2

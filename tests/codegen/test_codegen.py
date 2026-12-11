@@ -52,7 +52,7 @@ TORTURE_FLAGS = ["-w", "-std=gnu17", "-DSTACK_SIZE=%d" % 4096,
                  "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types",
                  "-Wno-error=return-mismatch", "-Wno-error=deprecated-non-prototype",
                  "-fno-builtin-abort", "-fno-builtin-exit"]
-FRAMES = 1800  # 30 emulated seconds
+FRAMES = 7200  # 120 emulated seconds: some tests run that long at -O0
 
 # What the target lacks, of the features (DejaGnu "effective targets") that
 # torture tests require
@@ -89,7 +89,8 @@ def directives(src):
             if n and int(n.group()) > STACK:
                 return False, []
         elif kind in ("options", "additional-options"):
-            q = re.match(r'\s*"([^"]*)"\s*(.*)', rest, re.S)
+            # "options", or the list form { "options" }
+            q = re.match(r'\s*\{?\s*"([^"]*)"\s*\}?\s*(.*)', rest, re.S)
             if q and "target" not in q.group(2):
                 flags += [o for o in q.group(1).split()
                           if o in CLANG_FLAGS or o.startswith(("-D", "-U", "-std="))]
