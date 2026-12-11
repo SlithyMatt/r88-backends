@@ -501,9 +501,11 @@ def sdk_version(sdk):
                               capture_output=True, text=True, check=True).stdout.strip()
         # The last commit that changed the SDK, so that commits elsewhere in
         # misterocket don't make the generated files out of date
-        rev = subprocess.run(["git", "-C", sdk, "log", "-1", "--format=%h", "--", "."],
+        rev = subprocess.run(["git", "-C", sdk, "log", "-1", "--format=%h", "--", ".",
+                              ":!*.md"],
                              capture_output=True, text=True, check=True).stdout.strip()
-        dirty = subprocess.run(["git", "-C", sdk, "status", "--porcelain", "--", "."],
+        dirty = subprocess.run(["git", "-C", sdk, "status", "--porcelain", "--", ".",
+                                ":!*.md"],
                                capture_output=True, text=True, check=True).stdout.strip()
         return "misterocket %s%s, %s" % (rev, "+changes" if dirty else "",
                                          os.path.relpath(sdk, root))
