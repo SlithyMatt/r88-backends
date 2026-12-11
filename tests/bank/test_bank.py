@@ -477,6 +477,60 @@ helper:	rts
         check(rc != 0 and "reaches an indirect call" in err,
               "static callers reject dynamic callees with indirect calls")
 
+    # A handler set as the program runs (irq_set(handler)): its address is
+    # taken, and it has no frame, but it reaches one that main may be using
+    handler_o = os.path.join(work, "handler-frames.o")
+    for what, taken, flags, frame, safe in (
+            ("a handler", ".type handler,@function", 1, True, False),
+            ("a handler with no symbol type", "", 1, True, False),
+            ("an interrupt function", None, 4, True, False),
+            ("a handler that reaches no static frame", "", 1, False, True),
+            ("a handler whose section calls main", "jsr main", 1, False, True)):
+        handler_s = os.path.join(work, "handler-frames.s")
+        with open(handler_s, "w") as f:
+            f.write("""
+	.section .text.main,"ax"
+	.globl main
+	.type main,@function
+main:	%s
+	jsr worker
+	rts
+	.section .text.handler,"ax"
+	.globl handler
+	%s
+handler:	jsr middle
+	rts
+	.section .text.middle,"ax"
+	.type middle,@function
+middle:	%s
+	rts
+	.section .text.worker,"ax"
+	.type worker,@function
+worker:	rts
+	.section .r88.frame.worker,"aw",@nobits
+.Lhandler_frame_worker:	.space 4
+	.section .r88.callgraph,"",@progbits
+	.4byte handler
+	.4byte 0
+	.4byte 0
+	.4byte %d
+	.4byte worker
+	.4byte .Lhandler_frame_worker
+	.4byte 4
+	.4byte 1
+""" % ("" if taken is None else "ldc #lo(handler)\n\tldb #hi(handler)",
+       taken or "", "jsr worker" if frame else "nop", flags))
+        rc, _, err = run([t["as"], "-o", handler_o, handler_s])
+        check(rc == 0, "%s fixture assembles: %s" % (what, err))
+        if rc == 0:
+            rc, _, err = run([sys.executable, PACKER, "-o", unsafe_ld, "--entry", "main",
+                              handler_o])
+            if safe:
+                check(rc == 0, "static frames accept %s: %s" % (what, err))
+            else:
+                check(rc != 0 and "can be an interrupt handler" in err,
+                      "static frames reject %s that reaches one: %s" % (what, err))
+
     # A function with no code (Clang's -O2 output for one that only does
     # undefined behaviour) is an empty section that still has a call-graph
     # record; it has nothing to place, and mustn't stop the link

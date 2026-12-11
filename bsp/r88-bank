@@ -384,6 +384,40 @@ def frame_overlays(units, objs):
            for fn, frame in frames.items()):
         raise Error("an interrupt can reach a static frame")
 
+    # Boards that set their interrupt handlers as they run (MiSTeRocket's
+    # irq_set and nmi_start) have no .vectors to start from. What can be a
+    # handler is any function whose address is taken, with a frame or without,
+    # and any interrupt function: none of them may reach a static frame, which
+    # the code it interrupts may be using. Constructors (.init_array) are
+    # called through their addresses too, but before main, so they are safe.
+    # No handler calls main: the SDK's dispatcher seems to, since it shares a
+    # section with the startup code that does.
+    mains = {target for unit in units for _, target, _, _, name in unit.refs
+             if name == "main"}
+    handlers = {}
+    for unit in units:
+        if unit.name.startswith((".init_array", ".preinit_array")):
+            continue
+        for typ, target, _, is_func, name in unit.refs:
+            if (target.code and typ not in (R_CALL16, R_PCREL8)
+                    and (is_func or target is not unit)):
+                handlers.setdefault(target, name)
+    for fn, flags in flags_by_fn.items():
+        if flags & 4:
+            handlers.setdefault(fn, fn.name)
+    for handler, name in handlers.items():
+        seen, todo = set(mains), [handler]
+        while todo:
+            target = todo.pop()
+            if target in seen:
+                continue
+            seen.add(target)
+            if frames.get(target) is not None:
+                raise Error("%s can be an interrupt handler (its address is taken, or it "
+                            "is an interrupt function) and reaches the static frame of "
+                            "%s; static frames are unsafe" % (name, target.label()))
+            todo.extend(calls.get(target, ()))
+
     frame_units = [frame for frame in frames.values() if frame is not None]
     if not frame_units:
         return []
