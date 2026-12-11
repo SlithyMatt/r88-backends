@@ -4,7 +4,8 @@
 # program that uses printf and double with it, and run that one on mremu
 # if there is one ($MREMU, or ../misterocket/emu/mremu). Then check that
 # r88-elf-gdb reads a program's debug information and, with mremu, that it
-# stops at a breakpoint through mremu's GDB stub and backtraces.
+# stops at a breakpoint through mremu's GDB stub and backtraces, across
+# code banks too.
 #
 #   scripts/test-package.sh TOOLCHAIN_ARCHIVE [SDK_ZIP]
 #
@@ -86,23 +87,56 @@ out=$("$GDB" -nx -batch -ex "info line square" square.elf 2>&1) ||
 	fail "r88-elf-gdb doesn't run: $out"
 case $out in *'"square.c"'*) ;; *) fail "r88-elf-gdb reads no line table: $out" ;; esac
 echo "ok: r88-elf-gdb reads the debug information"
-if [ -x "$MREMU" ]; then
+# debug PROGRAM FUNCTION: stop in FUNCTION on mremu and backtrace, into $out
+debug() {
 	port=$("$PYTHON" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-	"$MREMU" --headless --no-save --semihost --gdb "$port" square.R88 > mremu-gdb.txt 2>&1 &
+	"$MREMU" --headless --no-save --semihost --gdb "$port" "$1.R88" > mremu-gdb.txt 2>&1 &
 	emu=$!
 	out=
 	for i in 1 2 3 4 5 6 7 8 9 10; do
 		sleep 1
-		out=$("$GDB" -nx -batch -ex "target remote 127.0.0.1:$port" -ex "break square" \
-			-ex continue -ex bt -ex kill square.elf 2>&1) && break
+		out=$("$GDB" -nx -batch -ex "target remote 127.0.0.1:$port" -ex "break $2" \
+			-ex continue -ex bt -ex kill "$1.elf" 2>&1) && break
 	done
 	kill $emu 2>/dev/null || true
 	wait $emu 2>/dev/null || true
+}
+if [ -x "$MREMU" ]; then
+	debug square square
 	case $out in
 	*'#0  square (x=7) at square.c:4'*'in main () at square.c:8'*) ;;
 	*) fail "r88-elf-gdb on mremu: $out" ;;
 	esac
 	echo "ok: r88-elf-gdb stops at a breakpoint on mremu and backtraces"
+
+	# From one code bank to another and back to the main one, through the
+	# stubs, which GDB unwinds itself
+	cat > banks.c <<'EOF'
+#include <stdio.h>
+__attribute__((noinline, bank(9))) int leaf(int x)
+{
+	volatile int y = x;
+	return y + 1;
+}
+__attribute__((noinline, bank(8))) int mid(int x)
+{
+	volatile int r = leaf(x + 1);
+	return r + 2;
+}
+int main(void)
+{
+	printf("%d\n", mid(5));
+	return 0;
+}
+EOF
+	$CC -g -O0 -o banks.elf banks.c || fail "banks.c doesn't build"
+	"$OBJCOPY" -O binary banks.elf banks.R88 || fail "objcopy"
+	debug banks leaf
+	case $out in
+	*'#0  leaf (x=6) at banks.c:4'*' in mid (x=5) at banks.c:9'*' in main () at banks.c:14'*) ;;
+	*) fail "r88-elf-gdb across code banks: $out" ;;
+	esac
+	echo "ok: r88-elf-gdb backtraces across code banks"
 fi
 
 if [ -n "$SDKZIP" ]; then
