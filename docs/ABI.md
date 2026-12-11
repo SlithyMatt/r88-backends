@@ -57,7 +57,10 @@ Each argument, from left to right, is given places by its class:
 | 16-bit | `short`, `int`, `enum`, pointers, structs and unions of 2 bytes | The next free 16-bit place |
 | 32-bit | `long`, `float`, `__far` pointers | The next two free 16-bit places, low word first |
 | 64-bit | `long long`, `double`, `long double` | The next four free 16-bit places, lowest word first |
+| 128-bit | Vectors of integers of 16 bytes | The next eight free 16-bit places, lowest word first |
 | By reference | Structs and unions of 3 bytes or more | The caller makes a copy, which the callee may change, and passes a pointer to it as a 16-bit argument |
+
+**Vectors** (GCC's `vector_size`) of integer elements that are 1, 2, 4, 8 or 16 bytes are passed as integers of their size, in the class above for that size. Any other vector, of `float` or `double` elements or bigger than 16 bytes, is passed as a struct of its size, by reference.
 
 - The 16-bit places are used in order, so the places an argument gets are always consecutive. A stays free for a later 8-bit argument when earlier arguments are wider: `f(int x, char c)` passes x in BC and c in A.
 - When an argument doesn't fit in the places that are left, it **and every argument after it** go on the stack.
@@ -83,6 +86,7 @@ Examples, from the SDK: `f(uint8_t n, void *p)` passes n in A and p in BC; `f(vo
 | 64-bit (including `double`) | BC, DD, EE and `__r0`, from the lowest 16 bits to the highest |
 | Structs and unions of 1–4 bytes | As an integer of the next size up (1, 2 or 4 bytes), with the struct's bytes in its low bytes; the rest is undefined |
 | Larger structs and unions | In memory the caller provides: the caller passes its address as a hidden first argument (so it is in BC), and the function returns that address in BC |
+| Vectors | Those of integers of 1–8 bytes as integers of their size; those of 16 bytes in memory, as larger structs are. Others as structs of their size |
 
 Nothing is returned in the flags. Where an SDK routine reports in the carry flag, libmisterocket has a C wrapper that returns it as a `bool` (DESIGN.md 6.3).
 
