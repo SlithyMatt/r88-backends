@@ -174,7 +174,7 @@ EOF
 	"$OBJCOPY" -O binary vars.elf vars.R88 || fail "objcopy"
 	debug vars inner
 	case $out in
-	*'#0  inner (c=6 '*'i=1001, '*'#1  '*' in mid ('*'i=1000, '*) ;;
+	*'#0  inner (c=6 '*'i=1001, '*'p=0x'*'<x>)'*'#1  '*' in mid ('*'i=1000, '*'p=0x'*'<x>)'*) ;;
 	*) fail "r88-elf-gdb showing values in registers: $out" ;;
 	esac
 	echo "ok: r88-elf-gdb shows values in registers"

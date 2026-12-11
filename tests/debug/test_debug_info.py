@@ -97,6 +97,11 @@ def main():
                                    r"DW_OP_reg(?:x:)?\s*(\d+)", locs)
                 split = [p for p in split if int(p[0]) >= 16]
                 check(not split, "%s describes __rN as one register: %s" % (name, split[:3]))
+                # Pointers are 2 bytes, not the 4 of DWARF addresses
+                pointers = re.findall(r"DW_TAG_pointer_type\)\n((?:    .*\n)*)", locs)
+                check(pointers and all(re.search(r"DW_AT_byte_size\s*: 2\b", p)
+                                       for p in pointers),
+                      "%s gives pointer types their size" % name)
 
             if name in ("GCC", "Clang"):
                 cfa_offsets = [int(offset) for offset in re.findall(r"\br5\+(\d+)\b", frames)]
