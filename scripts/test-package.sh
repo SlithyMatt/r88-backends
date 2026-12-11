@@ -166,6 +166,18 @@ EOF
 	*) fail "r88-elf-gdb stepping over SDK routines: $out" ;;
 	esac
 	echo "ok: r88-elf-gdb steps over SDK routines"
+
+	# Optimized code: arguments in registers, the caller's kept across the
+	# call in __r8-__r15
+	cp "$HERE/tests/debug/vars.c" vars.c
+	$CC -g -O2 -o vars.elf vars.c || fail "vars.c doesn't build"
+	"$OBJCOPY" -O binary vars.elf vars.R88 || fail "objcopy"
+	debug vars inner
+	case $out in
+	*'#0  inner (c=6 '*'i=1001, '*'#1  '*' in mid ('*'i=1000, '*) ;;
+	*) fail "r88-elf-gdb showing values in registers: $out" ;;
+	esac
+	echo "ok: r88-elf-gdb shows values in registers"
 fi
 
 if [ -n "$SDKZIP" ]; then

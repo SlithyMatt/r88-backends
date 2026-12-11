@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 WORKSPACE = os.path.dirname(REPO)
 SOURCE = os.path.join(HERE, "lines.c")
+VARS = os.path.join(HERE, "vars.c")
 
 passed = 0
 failures = []
@@ -76,6 +77,26 @@ def main():
             check(rc == 0 and re.search(r"\bra=7\b", frames) is not None
                   and "r5+2" in frames and "c-2" in frames,
                   "%s call-frame info matches the ABI's entry stack" % name)
+
+            # Registers in locations are the ABI's (docs/ABI.md section 6):
+            # 0-7 and 16-31
+            obj2 = os.path.join(work, name.lower() + "-O2.o")
+            rc, output = run(compiler + ["-g", "-O2", "-c", "-o", obj2, VARS])
+            check(rc == 0, "%s compiles the variables fixture: %s" % (name, output.strip()))
+            if rc == 0:
+                rc, locs = run([readelf, "--debug-dump=info,loc", obj2])
+                numbers = [int(n) for n in re.findall(
+                    r"DW_OP_b?reg(?:x:)?\s*(\d+)", locs)]
+                numbers += [int(n) for n in re.findall(
+                    r"DW_OP_regval_type: (\d+)", locs)]
+                bad = sorted(set(n for n in numbers if 8 <= n < 16 or n > 31))
+                check(rc == 0 and numbers and not bad,
+                      "%s names registers by their ABI numbers: %s" % (name, bad))
+                # __rN is one 16-bit register, not two byte ones
+                split = re.findall(r"DW_OP_reg(?:x:)?\s*(\d+) [^;\n]*; DW_OP_piece: 1; "
+                                   r"DW_OP_reg(?:x:)?\s*(\d+)", locs)
+                split = [p for p in split if int(p[0]) >= 16]
+                check(not split, "%s describes __rN as one register: %s" % (name, split[:3]))
 
             if name in ("GCC", "Clang"):
                 cfa_offsets = [int(offset) for offset in re.findall(r"\br5\+(\d+)\b", frames)]

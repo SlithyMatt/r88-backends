@@ -93,7 +93,7 @@ python3 tests/codegen/test_codegen.py --compiler gcc
 ../r88-build/install/bin/r88-elf-gcc -O2 -o prog.elf prog.c
 ```
 The two compilers share the ABI and the runtime; checking that their objects mix freely is M6's ABI matrix.
-`python3 tests/debug/test_debug_info.py` checks four-byte DWARF addresses, line mappings and call-frame information from both compilers. `python3 tests/debug/test_unwind.py` (which needs `../misterocket`'s mremu) runs a program of frames of every shape an instruction at a time, and checks that the call-frame information unwinds every frame right at each one, prologues and epilogues included. `python3 tests/link/test_link.py` also checks that banked line-table addresses use unique load addresses while other DWARF references retain their VMAs.
+`python3 tests/debug/test_debug_info.py` checks four-byte DWARF addresses, line mappings, call-frame information and register numbers from both compilers. `python3 tests/debug/test_unwind.py` (which needs `../misterocket`'s mremu) runs a program of frames of every shape an instruction at a time, and checks that the call-frame information unwinds every frame right at each one, prologues and epilogues included. `python3 tests/link/test_link.py` also checks that banked line-table addresses use unique load addresses while other DWARF references retain their VMAs.
 
 ## The C library
 The C library is [picolibc](https://github.com/picolibc/picolibc), with a Rocket88 port on the `r88` branch of [SlithyMatt/picolibc](https://github.com/SlithyMatt/picolibc). Clone it beside this repository, and build it for each compiler after the compiler (it needs [Meson](https://mesonbuild.com) and Ninja):
