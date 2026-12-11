@@ -44,7 +44,7 @@
 The **pseudo-registers** are 32 bytes of memory that both compilers allocate like registers: sixteen 16-bit variables, low byte first, named by the absolute symbols `__r0` … `__r15`, with `__rN = __r0 + 2N`. The board's linker script places them: `$FF00` on MiSTeRocket and the Rocket88 Computer, where they are the MiSTeRocket SDK's R0–R15.
 
 ## 3. Calls
-A call is `JSR` (or a conditional or relative form), and a return is `RTS`. Calls into code banks go through stubs that ld makes, which preserve everything (ELF.md), so the convention below is the same for banked functions.
+A call is `JSR` (or a conditional or relative form), and a return is `RTS`. Calls into code banks go through stubs that ld makes, which preserve everything (ELF.md), so the convention below is the same for banked functions. A stub does put its own state on the stack between a caller's stack arguments and the return address, so **a function with stack arguments**, which every variadic function has, **is never in a code bank**: both compilers put it in `.text.fixed.<name>`, as if it were `__attribute__((fixed))`, and `bank(P)` on one is an error. Assembly functions with stack arguments need the same section.
 
 ### 3.1 Arguments
 The **places**, in order, are **A**, which takes only 8-bit arguments, then **BC, DD, EE, `__r0`, `__r1`, … `__r7`**, which take 16 bits each.

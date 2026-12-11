@@ -75,6 +75,8 @@ A banked function called (`R_R88_CALL16`) from outside its output section, or ad
 | 49 | 31 | `__r88_bank_ret`: restores the page, returns to the caller with `RTI` |
 | 80 + 15*n* | 15 | Stub *n*: `php` ×4, `jsr __r88_bank_save`, `.2byte` page, `jsr` function, `jmp __r88_bank_ret` |
 
+A banked function therefore finds the stub's 6 bytes, not its caller's stack arguments, above its return address, so a function with stack arguments must not be banked (ABI.md 3). The compilers put such functions in `.text.fixed.<fn>`.
+
 The four `php` reserve stack bytes, which hold the old page and then become an `RTI` frame. That keeps all state on the stack, and returns the function's A, B, C and flags exactly, with DD, EE and R0–R15 untouched. With a 1-byte `__bank_select`, the unused high-byte instructions are `nop`s, so the sizes are the same. The stub's page is PAGE(function), as for `R_R88_PAGE16`.
 
 ## Symbols

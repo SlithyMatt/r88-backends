@@ -285,32 +285,49 @@ class Tools:
 
 # The banked program: N functions of about 500 bytes, which main calls in
 # turn; f_fixed in the main bank, f_pinned in bank 20, and f_ptr called
-# through a pointer, which is its bank stub
+# through a pointer, which is its bank stub. f_va (variadic) and f_stk (an
+# argument on the stack) are as big, but stay in the main bank (ABI.md 3)
 N, STEPS = 150, 40
 
 
 def banked_source():
     """The program's C source, and what main must compute"""
-    out = ["typedef unsigned int u16;", "volatile unsigned char sink[8];",
+    out = ["#include <stdarg.h>", "typedef unsigned int u16;",
+           "volatile unsigned char sink[8];",
            "__attribute__((fixed, noinline)) u16 f_fixed(u16 x) { return x ^ 0x5a5a; }",
            "__attribute__((bank(20), noinline)) u16 f_pinned(u16 x) { return x + 1000; }",
            "u16 f_ptr(u16 x) { return x - 77; }",
            "u16 (*volatile fp)(u16) = f_ptr;"]
     for i in range(N):
         out.append("u16 f%d(u16 x);" % i)
-    x = 1
-    for i in range(N):
+    def steps(i, x):
         body = []
         for k in range(STEPS):
             a, b = (i * 131 + k * 17) & 0xFFFF, (i * 7 + k * 251) & 0xFFFF
             body.append("  x ^= %du; x += %du; sink[%d] = (unsigned char)x;" % (a, b, k & 7))
             x = ((x ^ a) + b) & 0xFFFF
+        return "\n".join(body), x
+
+    x = 1
+    for i in range(N):
+        body, x = steps(i, x)
         out.append("__attribute__((noinline)) u16 f%d(u16 x) {\n%s\n  return x;\n}"
-                   % (i, "\n".join(body)))
+                   % (i, body))
     x = (((x ^ 0x5a5a) + 1000) - 77) & 0xFFFF
+    body, x = steps(N, x)
+    out.append("__attribute__((noinline)) u16 f_va(u16 n, ...) {\n"
+               "  va_list ap;\n  va_start(ap, n);\n  u16 x = va_arg(ap, u16);\n"
+               "  u16 m = va_arg(ap, u16);\n  va_end(ap);\n%s\n  return x + n * m;\n}" % body)
+    x = (x + 3 * 5) & 0xFFFF
+    body, x = steps(N + 1, x)
+    out.append("__attribute__((noinline)) u16 f_stk(long long a, long long b, u16 c,\n"
+               "    u16 d, u16 e, u16 x) {\n%s\n  return x + (u16)(a - b) + c + d + e;\n}"
+               % body)
+    x = (x + (9 - 4) + 1 + 2 + 3) & 0xFFFF
     calls = "".join("  x = f%d(x);\n" % i for i in range(N))
     out.append("int main(void) {\n  u16 x = 1;\n%s  x = f_fixed(x);\n"
-               "  x = f_pinned(x);\n  x = fp(x);\n  return x != %du;\n}" % (calls, x))
+               "  x = f_pinned(x);\n  x = fp(x);\n  x = f_va(3, x, 5);\n"
+               "  x = f_stk(9, 4, 1, 2, 3, x);\n  return x != %du;\n}" % (calls, x))
     return "\n".join(out) + "\n"
 
 
@@ -343,8 +360,9 @@ def banked(t, rt, work):
         fails.append("banked.o is spread over code banks (got %r)" % sorted(pages))
     if where.get("f_pinned") != ".bank20":
         fails.append("f_pinned goes to code bank 20 (got %s)" % where.get("f_pinned"))
-    if where.get("f_fixed") != ".text":
-        fails.append("f_fixed stays in the main bank (got %s)" % where.get("f_fixed"))
+    for fn in ("f_fixed", "f_va", "f_stk"):
+        if where.get(fn) != ".text":
+            fails.append("%s stays in the main bank (got %s)" % (fn, where.get(fn)))
     rc, _, err = run([t.objcopy, "-O", "binary", elf, r88])
     if rc:
         return fails + ["objcopy makes banked.R88: " + err]
