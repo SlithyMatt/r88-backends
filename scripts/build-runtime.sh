@@ -14,8 +14,10 @@
 # The sysroot gets:
 #   lib/crt0.o            startup, from runtime/crt0.s
 #   lib/libr88rt.a        the compiler's helpers (runtime/*.s), soft
-#                         float included, and for Clang, __powisf2 and
-#                         __powidf2 from compiler-rt, in ../llvm-project
+#                         float included, and for Clang, __powisf2,
+#                         __powidf2 and complex multiplication and
+#                         division (__mulsc3, __muldc3, __divsc3,
+#                         __divdc3) from compiler-rt, in ../llvm-project
 #   lib/libmisterocket.a  the MiSTeRocket SDK (sdk-glue/libmisterocket,
 #                         its C wrappers and the C glue, sdk-glue/glue)
 #   include/misterocket/  its C headers
@@ -38,7 +40,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 "$TOOLS/r88-elf-as" -o "$SYSROOT/lib/crt0.o" "$HERE/runtime/crt0.s"
 mkdir "$TMP/rt" "$TMP/sdk"
-SOFT_FLOAT="powisf2 powidf2"
+SOFT_FLOAT="powisf2 powidf2 mulsc3 muldc3 divsc3 divdc3"
 for src in "$HERE"/runtime/*.c; do
 	[ -e "$src" ] || continue  # (none, now)
 	$CC -Os -ffreestanding -c -o "$TMP/rt/$(basename "$src" .c).o" "$src"
