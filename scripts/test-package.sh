@@ -5,7 +5,7 @@
 # if there is one ($MREMU, or ../misterocket/emu/mremu). Then check that
 # r88-elf-gdb reads a program's debug information and, with mremu, that it
 # stops at a breakpoint through mremu's GDB stub and backtraces, across
-# code banks too.
+# code banks too, and steps.
 #
 #   scripts/test-package.sh TOOLCHAIN_ARCHIVE [SDK_ZIP]
 #
@@ -87,7 +87,8 @@ out=$("$GDB" -nx -batch -ex "info line square" square.elf 2>&1) ||
 	fail "r88-elf-gdb doesn't run: $out"
 case $out in *'"square.c"'*) ;; *) fail "r88-elf-gdb reads no line table: $out" ;; esac
 echo "ok: r88-elf-gdb reads the debug information"
-# debug PROGRAM FUNCTION: stop in FUNCTION on mremu and backtrace, into $out
+# debug PROGRAM FUNCTION [COMMAND]: stop in FUNCTION on mremu, run the GDB
+# command and backtrace, into $out
 debug() {
 	port=$("$PYTHON" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 	"$MREMU" --headless --no-save --semihost --gdb "$port" "$1.R88" > mremu-gdb.txt 2>&1 &
@@ -96,7 +97,7 @@ debug() {
 	for i in 1 2 3 4 5 6 7 8 9 10; do
 		sleep 1
 		out=$("$GDB" -nx -batch -ex "target remote 127.0.0.1:$port" -ex "break $2" \
-			-ex continue -ex bt -ex kill "$1.elf" 2>&1) && break
+			-ex continue -ex "${3:-frame}" -ex bt -ex kill "$1.elf" 2>&1) && break
 	done
 	kill $emu 2>/dev/null || true
 	wait $emu 2>/dev/null || true
@@ -137,6 +138,34 @@ EOF
 	*) fail "r88-elf-gdb across code banks: $out" ;;
 	esac
 	echo "ok: r88-elf-gdb backtraces across code banks"
+	debug banks mid step
+	case $out in
+	*'#0  leaf (x=6) at banks.c:4'*' in mid (x=5) at banks.c:9'*) ;;
+	*) fail "r88-elf-gdb stepping into a code bank: $out" ;;
+	esac
+	echo "ok: r88-elf-gdb steps into a function in another code bank"
+
+	# Over the SDK's routines and the runtime's, which have no line numbers
+	cat > sdkstep.c <<'EOF'
+#include <misterocket/sdk.h>
+int main(void)
+{
+	volatile int a = 3;
+	text_init();
+	a = a * 7;
+	wait_frame();
+	a++;
+	return 0;
+}
+EOF
+	$CC -g -O0 -o sdkstep.elf sdkstep.c || fail "sdkstep.c doesn't build"
+	"$OBJCOPY" -O binary sdkstep.elf sdkstep.R88 || fail "objcopy"
+	debug sdkstep main "next 4"
+	case $out in
+	*'#0  main () at sdkstep.c:8'*) ;;
+	*) fail "r88-elf-gdb stepping over SDK routines: $out" ;;
+	esac
+	echo "ok: r88-elf-gdb steps over SDK routines"
 fi
 
 if [ -n "$SDKZIP" ]; then
