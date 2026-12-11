@@ -89,6 +89,8 @@ Nothing is returned in the flags. Where an SDK routine reports in the carry flag
 ### 3.4 Frames
 How a function keeps its locals is its own business: on the stack (a dynamic frame), or at addresses assigned at link time (a static frame, for functions that can't be recursive or reentrant). Neither shows at the call. There is no frame pointer register; a function that needs one keeps it in a callee-saved pseudo-register.
 
+Since there is no frame chain, `__builtin_frame_address (0)` is the CFA, the value SP had before the `JSR` (section 6), and `__builtin_return_address (0)` is the word at CFA − 2. With a nonzero argument both give 0, in both compilers. GCC also warns there.
+
 Static frames that overlap need the whole program's call graph, which objects will record in `.r88.callgraph` (ELF.md). That section's format is defined with the compilers, as an addition to v0, and an object without it must work alone: its functions use dynamic frames, or static frames that overlap no other object's.
 
 ## 4. Interrupts

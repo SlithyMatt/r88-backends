@@ -57,7 +57,7 @@ FRAMES = 1800  # 30 emulated seconds
 # What the target lacks, of the features (DejaGnu "effective targets") that
 # torture tests require
 UNSUPPORTED = {"int32plus", "int32", "int128", "ptr32plus", "size32plus", "lp64",
-               "trampolines", "untyped_assembly", "return_address", "fileio", "mmap",
+               "trampolines", "untyped_assembly", "fileio", "mmap",
                "unwrapped", "dfp", "dfprt", "run_expensive_tests", "c99_runtime",
                "sync_int_long", "sync_char_short", "alloca"}
 # Targets like this one in what the tests skip them for: small memory (avr,
