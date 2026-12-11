@@ -13,12 +13,6 @@
 #include <stdint.h>
 #include <misterocket/sdk.h>
 
-/* The assembly entry consumes attr and pal in R1/R2. The leading byte
- * fills A so the normal C ABI puts those arguments in the expected places. */
-extern void spr_set_from_c(uint8_t unused, uint16_t sprite, uint16_t x,
-			   uint16_t y, uint16_t gfx, uint8_t attr,
-			   uint8_t pal) __asm__("spr_set");
-
 #ifndef GAME_METRICS
 #define GAME_METRICS 0
 #endif
@@ -359,8 +353,7 @@ static void draw_sprite(uint16_t id, int16_t x, int16_t y, uint8_t art)
 		spr_hide(id);
 		return;
 	}
-	spr_set_from_c(0, id, (uint16_t)x, (uint16_t)y, gfx, SPR_8BPP,
-		       (uint8_t)(SPR_FRONT | SPR_ON));
+	spr_set(id, (uint16_t)x, (uint16_t)y, gfx, SPR_8BPP, SPR_FRONT | SPR_ON);
 }
 
 static void draw_scene(void)

@@ -111,8 +111,10 @@ void layer_set(uint8_t layer, const uint8_t regs[15]);  /* A, BC */
 void layer_scroll(uint8_t layer, uint16_t h, uint16_t v); /* A, BC, DD */
 void pal_set(uint8_t index, const uint8_t rgb[3]);      /* A, BC */
 void pal_load(uint8_t first, const uint8_t *rgb, uint16_t count); /* A, BC, DD */
+/* attr and pal are bytes, declared 16-bit: the ABI would put a uint8_t attr
+   in A, but the routine takes it in R1 */
 void spr_set(uint16_t sprite, uint16_t x, uint16_t y, uint16_t gfx,
-             uint8_t attr, uint8_t pal);                /* BC, DD, EE, R0, R1, R2 */
+             uint16_t attr, uint16_t pal);              /* BC, DD, EE, R0, R1, R2 */
 void spr_move(uint16_t sprite, uint16_t x, uint16_t y); /* BC, DD, EE */
 void spr_hide(uint16_t sprite);                         /* BC */
 void spr_hide_all(void);
