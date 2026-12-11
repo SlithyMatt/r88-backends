@@ -7,7 +7,7 @@
 # name          repository                                       branch  commit
 binutils-gdb    https://github.com/SlithyMatt/binutils-gdb.git   r88     2654c0698e0b62a49c7f0adcb9c7d8178ad7be5f
 gcc             https://github.com/SlithyMatt/gcc.git            r88     9309aba43cfe85db7bcd13e0b219a6a90bd8685b
-llvm-project    https://github.com/SlithyMatt/llvm-project.git   r88     84ea339f70393bbb0e35dfc3a8307df779b70a26
+llvm-project    https://github.com/SlithyMatt/llvm-project.git   r88     70d004be07c432913f00ae3736a9922a58d0424e
 picolibc        https://github.com/SlithyMatt/picolibc.git       r88     52fc291e2d7fd7ecf617632a6ea8d7ac09243397
 misterocket     https://github.com/SlithyMatt/misterocket.git    main    526421c7a93401bb5131c2b869f371c55eb0e4e8
 rocket88        https://github.com/SlithyMatt/rocket88.git       main    9dd670d00fe46405e2d28c8fcfeff611cd82e220

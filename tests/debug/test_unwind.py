@@ -240,9 +240,8 @@ def main():
     mremu = os.path.join(args.misterocket, "emu", "mremu")
 
     gcc = [args.gcc or tool("gcc")]
-    # Clang can't yet compile alloca's stack restores
     clang = [args.clang or os.path.join(args.llvm, "bin", "clang"),
-             "--target=r88", "-DNO_ALLOCA"]
+             "--target=r88"]
     builds = []
     if args.compiler != "clang":
         builds += [("GCC", gcc + [o]) for o in ("-O0", "-O1", "-O2", "-Os")]
@@ -255,7 +254,7 @@ def main():
     passed = failed = 0
     for name, command in builds:
         what = "%s %s" % (name, " ".join(command[1:]).replace(
-            "--target=r88 -DNO_ALLOCA ", ""))
+            "--target=r88 ", ""))
         with tempfile.TemporaryDirectory(prefix="r88-unwind-") as work:
             elf, program = (os.path.join(work, "unwind" + e) for e in (".elf", ".R88"))
             try:
