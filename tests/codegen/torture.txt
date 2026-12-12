@@ -1137,7 +1137,8 @@ pr64682.c -O0 -O2
 pr64718.c -O0 -O2
 pr64756.c -O0 -O2
 pr64957.c -O0 -O2
-pr65053-1.c -O2
+pr65053-1.c -O0 -O2
+pr65053-2.c -O0 -O2
 pr65170.c -O0 -O2
 pr65215-1.c -O0 -O2
 pr65215-2.c -O0 -O2
@@ -1151,6 +1152,7 @@ pr65418-1.c -O0 -O2
 pr65418-2.c -O0 -O2
 pr65427.c -O0 -O2
 pr65648.c -O0 -O2
+pr65956.c -O0 -O2
 pr66187.c -O0 -O2
 pr66233.c -O2
 pr66757.c -O0 -O2
@@ -1256,6 +1258,7 @@ pr87623.c -O0 -O2
 pr88693.c -O0 -O2
 pr88714.c -O0 -O2
 pr88739.c -O0 -O2
+pr88904.c -O0 -O2
 pr89369.c -O0 -O2
 pr89434.c -O0 -O2
 pr89634.c -O0 -O2
@@ -1329,6 +1332,7 @@ simd-4.c -O0 -O2
 simd-5.c -O0 -O2
 simd-6.c -O0 -O2
 ssad-run.c -O0 -O2
+stkalign.c -O0 -O2
 strcmp-1.c -O0 -O2
 strcpy-1.c -O0 -O2
 strcpy-2.c -O0 -O2
