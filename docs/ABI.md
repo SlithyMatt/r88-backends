@@ -98,8 +98,9 @@ Since there is no frame chain, `__builtin_frame_address (0)` is the CFA, the val
 Static frames that overlap need the whole program's call graph, which objects will record in `.r88.callgraph` (ELF.md). That section's format is defined with the compilers, as an addition to v0, and an object without it must work alone: its functions use dynamic frames, or static frames that overlap no other object's.
 
 ### 3.5 Inline assembly
-Both compilers write an `asm` operand the same way:
+Both compilers take the same register constraints: `r` is a pseudo-register, `a` is A, and `x` is BC, DD or EE (C for a byte). They move a value into A, BC, DD or EE just before the asm and out just after, as they do for a call. They write an operand the same way:
 
+- **BC, DD, EE**, A, B and C are written by name: `bc`, `a`, `c`.
 - A **register** operand (`r`) is where it is in the pseudo-registers, `__rN` (or `__rN+1` for a byte in a high half), which instructions take as an absolute operand.
 - A **memory** operand (`m`, or `g` that ended up in memory) at a **fixed address**, such as a global or a constant address, is that address: `gs+2`, `49152`. Instructions take it as an absolute operand: `lda %0`.
 - **Any other memory operand** (through a pointer, or on the stack) is **`(bc)`**: the compiler puts its address in BC just before the asm, so `lda %0` and `sta %0` read and write it. An asm like this clobbers BC, so it may step through more bytes with `inc bc`. It can have only one such operand, or several with the same address (as `"+m"` has). A different one is an error.
