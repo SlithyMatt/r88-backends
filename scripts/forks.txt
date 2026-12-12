@@ -9,5 +9,5 @@ binutils-gdb    https://github.com/SlithyMatt/binutils-gdb.git   r88     2654c06
 gcc             https://github.com/SlithyMatt/gcc.git            r88     48ce0928bf926cc233ab64bd5cb2acd41efe9045
 llvm-project    https://github.com/SlithyMatt/llvm-project.git   r88     2bf0de76f63550b72b90ec7fa7d21bea187fd31b
 picolibc        https://github.com/SlithyMatt/picolibc.git       r88     52fc291e2d7fd7ecf617632a6ea8d7ac09243397
-misterocket     https://github.com/SlithyMatt/misterocket.git    main    526421c7a93401bb5131c2b869f371c55eb0e4e8
+misterocket     https://github.com/SlithyMatt/misterocket.git    main    f1af6f35fd2a7718e982c6218efaede196be09ce
 rocket88        https://github.com/SlithyMatt/rocket88.git       main    9dd670d00fe46405e2d28c8fcfeff611cd82e220
