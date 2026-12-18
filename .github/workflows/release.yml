@@ -159,7 +159,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
-            make bison flex diffutils git file
+            make bison flex diffutils git file perl
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-mpfr
             mingw-w64-ucrt-x86_64-mpc mingw-w64-ucrt-x86_64-isl mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
