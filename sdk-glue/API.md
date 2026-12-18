@@ -175,7 +175,7 @@ These use DMA channel 0 and return when it is done, so they are fast: about 8 MB
 |---|---|
 | `void mem_copy(void *dst, const void *src, uint16_t len)` | Copies `len` bytes between CPU addresses. Overlapping blocks are fine. |
 | `void mem_fill(void *dst, uint8_t value, uint16_t len)` | Fills `len` bytes with `value`. |
-| `void vram_write(uint8_t addr_high, uint16_t addr, const void *src, uint16_t len)` | Copies `len` bytes into VRAM at the 18-bit address `addr_high << 16 \| addr`. |
+| `void vram_write(uint8_t addr_high, uint16_t addr, const void *src, uint16_t len)` | Copies `len` bytes into VRAM at the 18-bit address `addr_high << 16 \| addr`. VRAM from `0x20000` up needs core version 3: check that `MR_IO8(SYS_VER)` is 3 or more. |
 | `void vram_write_at(uint32_t vram, const void *src, uint16_t len)` | The same, with the VRAM address as one number. |
 | `void vram_fill(uint8_t addr_high, uint16_t addr, uint16_t len, uint8_t value)` | Fills `len` bytes of VRAM with `value`. |
 | `void vram_fill_at(uint32_t vram, uint16_t len, uint8_t value)` | The same, with the VRAM address as one number. |
