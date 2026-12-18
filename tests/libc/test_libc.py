@@ -44,6 +44,7 @@ PROGRAMS = [
     ("stdio.c", [], "21 rocket\nrest\n", STDIO_OUT),
     ("stdlib.c", [], "", "ok\nat exit\ndestructor\n"),
     ("float.c", ["-DPICOLIBC_FLOAT_PRINTF_SCANF"], "", "3.142 1.23e+04 0.5\nok\n"),
+    ("vram.c", [], "", "ABCDEFG 01ww456\n"),
 ]
 # The demo's screen: frames to compare, and its input (a button, a key)
 DEMO_FRAMES = [30, 45, 85]

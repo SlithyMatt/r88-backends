@@ -1,4 +1,4 @@
-; Generated from the MiSTeRocket SDK (misterocket 5c7817e, sdk) by
+; Generated from the MiSTeRocket SDK (misterocket cc2128a, sdk) by
 ; sdk-glue/tools/convert_sdk.py. Do not edit: change the SDK, then run it again.
 ; r88asm: .ifused text_putc
 
@@ -50,7 +50,7 @@ _tp_shift:
 	lda b
 	adcz
 	ldb a
-	; + TEXT_MAP: A = address bit 16, BC = bits 15-0
+	; + TEXT_MAP: A = address bits 17-16, BC = bits 15-0
 	lda c
 	add #TEXT_MAP & 0xFF
 	ldc a

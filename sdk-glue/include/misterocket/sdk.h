@@ -62,9 +62,9 @@ uint8_t rand_below(uint8_t n);                          /* A -> A */
 /* ---- Memory, by DMA channel 0 (mem.asm) */
 void mem_copy(void *dst, const void *src, uint16_t len);  /* BC, DD, EE */
 void mem_fill(void *dst, uint8_t value, uint16_t len);    /* BC, A, DD */
-void vram_write(uint8_t addr_bit16, uint16_t addr,
+void vram_write(uint8_t addr_high, uint16_t addr,
                 const void *src, uint16_t len);            /* A, BC, DD, EE */
-void vram_fill(uint8_t addr_bit16, uint16_t addr,
+void vram_fill(uint8_t addr_high, uint16_t addr,
                uint16_t len, uint8_t value);               /* A, BC, DD, EE */
 void phys_copy(uint16_t dst_page, uint16_t dst_offset,
                uint16_t src_page, uint16_t src_offset,
@@ -73,7 +73,8 @@ void phys_fill(uint16_t page, uint16_t offset,
                uint8_t value, uint16_t len);               /* BC, DD, A, EE */
 void dma_wait(void);
 
-/* vram_write and vram_fill with a 17-bit VRAM address as one number */
+/* vram_write and vram_fill with an 18-bit VRAM address as one number (the
+ * functions above take its bits 17-16 as addr_high) */
 static inline void vram_write_at(uint32_t vram, const void *src, uint16_t len)
 {
     vram_write((uint8_t)(vram >> 16), (uint16_t)vram, src, len);

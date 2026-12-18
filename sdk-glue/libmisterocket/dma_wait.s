@@ -1,4 +1,4 @@
-; Generated from the MiSTeRocket SDK (misterocket 5c7817e, sdk) by
+; Generated from the MiSTeRocket SDK (misterocket cc2128a, sdk) by
 ; sdk-glue/tools/convert_sdk.py. Do not edit: change the SDK, then run it again.
 ; r88asm: .ifused dma_wait
 
@@ -11,9 +11,9 @@
 ;   mem_copy    BC = destination, DD = source, EE = length: copy bytes between
 ;               CPU addresses. Overlapping blocks are copied correctly.
 ;   mem_fill    BC = destination, A = value, DD = length
-;   vram_write  A = VRAM address bit 16, BC = VRAM address bits 15-0,
+;   vram_write  A = VRAM address bits 17-16, BC = VRAM address bits 15-0,
 ;               DD = source (CPU address), EE = length
-;   vram_fill   A = VRAM address bit 16, BC = VRAM address bits 15-0,
+;   vram_fill   A = VRAM address bits 17-16, BC = VRAM address bits 15-0,
 ;               DD = length, EE = value (low byte)
 ;   phys_copy   BC = destination page, DD = destination offset,
 ;               EE = source page, R0 = source offset, R1 = length
