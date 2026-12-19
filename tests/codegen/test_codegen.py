@@ -160,7 +160,10 @@ class Tools:
     def __init__(self, args):
         def pick(installed, built):
             a, b = os.path.join(args.tools, installed), os.path.join(args.tools, built)
-            return a if os.path.exists(a) else b
+            for c in (a, a + ".exe"):   # a Windows build has .exe, and libtool's wrappers need it named
+                if os.path.exists(c):
+                    return c
+            return b + ".exe" if os.path.exists(b + ".exe") else b
         self.gcc = args.compiler == "gcc"
         self.cflags = shlex.split(args.cflags)
         if self.gcc:

@@ -204,6 +204,12 @@ def glob_quote(path):
     if re.search(r"[*?\[\]\s()]", path):
         raise Error("%s: the linker script can't name a file whose name has "
                     "wildcard characters, spaces or parentheses" % path)
+    # ld reads a colon as "archive:member", so a Windows drive letter would
+    # make "C:/dir/a.o" mean member "/dir/a.o" of an archive "C": leave it out
+    # (ld's patterns match with * across directories). And ld names an
+    # archive it found with -L as "C:/dir<backslash>a.a", so match either slash with ?
+    if re.match(r"[A-Za-z]:[/\\]", path):
+        return "*" + re.sub(r"[/\\]", "?", path[2:])
     return path
 
 

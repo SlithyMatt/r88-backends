@@ -59,7 +59,10 @@ def run(cmd, **kw):
 def tools(binutils, llvm):
     def pick(installed, built):
         a, b = os.path.join(binutils, installed), os.path.join(binutils, built)
-        return a if os.path.exists(a) else b
+        for c in (a, a + ".exe"):   # a Windows build has .exe, and libtool's wrappers need it named
+            if os.path.exists(c):
+                return c
+        return b + ".exe" if os.path.exists(b + ".exe") else b
     return {"as": pick("r88-elf-as", "gas/as-new"), "ld": pick("r88-elf-ld", "ld/ld-new"),
             "ar": pick("r88-elf-ar", "binutils/ar"),
             "objcopy": pick("r88-elf-objcopy", "binutils/objcopy"),
